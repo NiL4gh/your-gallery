@@ -100,7 +100,8 @@ fun SearchView(
             onItemClick = { item, _ -> onItemClick(item) },
             onItemLongClick = onItemLongClick,
             onDragSelect = onDragSelect,
-            onSelectGroup = onSelectGroup
+            onSelectGroup = onSelectGroup,
+            showTimelineBar = false
         )
     }
 }

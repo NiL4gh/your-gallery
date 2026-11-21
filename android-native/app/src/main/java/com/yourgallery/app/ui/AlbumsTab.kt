@@ -48,7 +48,8 @@ fun AlbumGrid(
     onAlbumClick: (Album) -> Unit,
     onAlbumLongClick: (Album) -> Unit,
     onUtilityClick: (String) -> Unit,
-    onCreateAlbumClick: () -> Unit
+    onCreateAlbumClick: () -> Unit,
+    utilityCounts: Map<String, Int> = emptyMap()
 ) {
     LazyVerticalGrid(
         state = gridState,
@@ -58,11 +59,12 @@ fun AlbumGrid(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text("My Albums", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                IconButton(onClick = onCreateAlbumClick) {
-                    Icon(Icons.Filled.Add, contentDescription = "New Album")
-                }
             }
         }
         
@@ -121,19 +123,17 @@ fun AlbumGrid(
         // Utilities Section
         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
             Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
-                Text("Utilities", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
+                Text("Utilities", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp, start = 4.dp))
 
-                UtilityRow(Icons.Filled.Favorite, "Favorites", onClick = { onUtilityClick("favorites") })
+                UtilityRow(Icons.Filled.Favorite, "Favorites", count = utilityCounts["favorites"], onClick = { onUtilityClick("favorites") })
                 HorizontalDivider(Modifier.padding(start = 48.dp))
-                UtilityRow(Icons.Filled.VideoLibrary, "Videos", onClick = { onUtilityClick("videos") })
+                UtilityRow(Icons.Filled.VideoLibrary, "Videos", count = utilityCounts["videos"], onClick = { onUtilityClick("videos") })
                 HorizontalDivider(Modifier.padding(start = 48.dp))
-                UtilityRow(Icons.Filled.Edit, "Edited", onClick = { onUtilityClick("edited") })
+                UtilityRow(Icons.Filled.Edit, "Edited", count = utilityCounts["edited"], onClick = { onUtilityClick("edited") })
                 HorizontalDivider(Modifier.padding(start = 48.dp))
-                UtilityRow(Icons.Filled.Lock, "Locked Vault", onClick = { onUtilityClick("vault") })
+                UtilityRow(Icons.Filled.Lock, "Locked Vault", count = utilityCounts["vault"], onClick = { onUtilityClick("vault") })
                 HorizontalDivider(Modifier.padding(start = 48.dp))
-                UtilityRow(Icons.Filled.VisibilityOff, "Hidden", onClick = { onUtilityClick("hidden") })
-                HorizontalDivider(Modifier.padding(start = 48.dp))
-                UtilityRow(Icons.Filled.Delete, "Recently Deleted", onClick = { onUtilityClick("trash") })
+                UtilityRow(Icons.Filled.Delete, "Recently Deleted", count = utilityCounts["trash"], onClick = { onUtilityClick("trash") })
                 HorizontalDivider(Modifier.padding(start = 48.dp))
                 UtilityRow(Icons.Filled.AutoAwesome, "Themes & Smart Tools", onClick = { onUtilityClick("themes") })
             }
@@ -142,18 +142,31 @@ fun AlbumGrid(
 }
 
 @Composable
-fun UtilityRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+fun UtilityRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    count: Int? = null,
+    onClick: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 16.dp, horizontal = 8.dp),
+            .padding(vertical = 14.dp, horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(16.dp))
         Text(label, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.weight(1f))
-        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.Gray)
+        if (count != null && count > 0) {
+            Text(
+                count.toString(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.padding(end = 8.dp)
+            )
+        }
+        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.Gray.copy(alpha = 0.6f))
     }
 }

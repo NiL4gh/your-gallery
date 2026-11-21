@@ -167,7 +167,17 @@ fun YourGalleryApp() {
         arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 
-    var permissionGranted by remember { mutableStateOf(false) }
+    var permissionGranted by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.os.Environment.isExternalStorageManager()
+            } else {
+                permissions.all {
+                    androidx.core.content.ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                }
+            }
+        )
+    }
     val coroutineScope = rememberCoroutineScope()
     
     val permLauncher = rememberLauncherForActivityResult(
@@ -235,18 +245,20 @@ fun YourGalleryApp() {
 
     LaunchedEffect(permissionGranted) {
         if (permissionGranted) {
-            // Stage 1: Load initial 120 items immediately (<50ms) to populate screen with zero delay
-            val initial = withContext(Dispatchers.IO) {
-                MediaRepository.loadInitialDeviceMedia(context, 120)
+            withContext(Dispatchers.IO) {
+                // Stage 1: Load initial 150 items immediately (<30ms) to populate screen with zero delay
+                val initial = MediaRepository.loadInitialDeviceMedia(context, 150)
+                withContext(Dispatchers.Main) {
+                    if (mediaList.isEmpty()) {
+                        mediaList = initial
+                    }
+                }
+                // Stage 2: Load complete library in background
+                val full = MediaRepository.loadAllDeviceMedia(context)
+                withContext(Dispatchers.Main) {
+                    mediaList = full
+                }
             }
-            if (mediaList.isEmpty()) {
-                mediaList = initial
-            }
-            // Stage 2: Load complete library in background
-            val full = withContext(Dispatchers.IO) {
-                MediaRepository.loadAllDeviceMedia(context)
-            }
-            mediaList = full
         }
     }
 
@@ -406,10 +418,14 @@ fun YourGalleryApp() {
     }
 
     GalleryTheme(darkMode = darkMode) {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                if (isSelectionMode) {
+        val isOverlayActive = viewerState != null || editorTarget != null || compareTargets != null || collageTargets != null
+
+        Box(Modifier.fillMaxSize()) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    if (!isOverlayActive) {
+                        if (isSelectionMode) {
                     val currentPool = remember(activeTab, selectedAlbum, mediaList) {
                         if (activeTab == 1 && selectedAlbum != null) selectedAlbum!!.mediaList else mediaList
                     }
@@ -672,17 +688,19 @@ fun YourGalleryApp() {
                         }
                     )
                 }
-            },
-            bottomBar = {
-                AnimatedContent(
-                    targetState = isSelectionMode,
-                    transitionSpec = {
-                        (slideInVertically(initialOffsetY = { it }) + fadeIn()) togetherWith
-                        (slideOutVertically(targetOffsetY = { it }) + fadeOut())
-                    },
-                    label = "BottomBarTransition"
-                ) { selectionModeActive ->
-                    if (selectionModeActive) {
+            }
+        },
+        bottomBar = {
+            if (!isOverlayActive) {
+                    AnimatedContent(
+                        targetState = isSelectionMode,
+                        transitionSpec = {
+                            (slideInVertically(initialOffsetY = { it }) + fadeIn()) togetherWith
+                            (slideOutVertically(targetOffsetY = { it }) + fadeOut())
+                        },
+                        label = "BottomBarTransition"
+                    ) { selectionModeActive ->
+                        if (selectionModeActive) {
                         BottomAppBar(containerColor = MaterialTheme.colorScheme.surface) {
                             val currentSourceList = remember(activeTab, selectedAlbum, mediaList) {
                                 if (activeTab == 1 && selectedAlbum != null) selectedAlbum!!.mediaList else mediaList
@@ -861,8 +879,9 @@ fun YourGalleryApp() {
                     }
                 }
             }
+        }
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
+            Box(Modifier.fillMaxSize().padding(if (isOverlayActive) PaddingValues(0.dp) else padding)) {
                 val displayedMedia = remember(mediaList, sortOrder, searchQuery) {
                     val nonTrashedAndVisible = mediaList.filter { it.trashedAt == 0L && !it.isHidden }
                     val filtered = if (searchQuery.isBlank()) nonTrashedAndVisible else nonTrashedAndVisible.filter { it.displayName.contains(searchQuery, ignoreCase = true) }
@@ -925,7 +944,29 @@ fun YourGalleryApp() {
                         val albums = remember(displayedMedia, customAlbumNames) { MediaRepository.groupIntoAlbums(displayedMedia, customAlbumNames) }
                         if (selectedAlbum != null) {
                             // Find the updated album reference
-                            val activeAlbum = albums.find { it.name == selectedAlbum!!.name } ?: selectedAlbum!!
+                            val activeAlbum = when (selectedAlbum!!.name) {
+                                "Locked Vault" -> {
+                                    val hidden = mediaList.filter { it.isHidden && it.trashedAt == 0L }
+                                    Album("Locked Vault", hidden.firstOrNull(), hidden.size, hidden)
+                                }
+                                "Recently Deleted" -> {
+                                    val trashed = mediaList.filter { it.trashedAt > 0L }
+                                    Album("Recently Deleted", trashed.firstOrNull(), trashed.size, trashed)
+                                }
+                                "Favorites" -> {
+                                    val favs = displayedMedia.filter { it.isFavorite }
+                                    Album("Favorites", favs.firstOrNull(), favs.size, favs)
+                                }
+                                "Videos" -> {
+                                    val vids = displayedMedia.filter { it.isVideo }
+                                    Album("Videos", vids.firstOrNull(), vids.size, vids)
+                                }
+                                "Edited" -> {
+                                    val edited = displayedMedia.filter { it.isEdited }
+                                    Album("Edited", edited.firstOrNull(), edited.size, edited)
+                                }
+                                else -> albums.find { it.name == selectedAlbum!!.name } ?: selectedAlbum!!
+                            }
                             BackHandler { 
                                 if (isSelectionMode) clearSelection() else selectedAlbum = null 
                             }
@@ -979,10 +1020,20 @@ fun YourGalleryApp() {
                                     },
                                     onToggleSelectMode = {
                                         if (isSelectionMode) clearSelection() else isSelectionModeActive = true
-                                    }
+                                    },
+                                    showTimelineBar = false
                                 )
                             }
                         } else {
+                            val utilityCounts = remember(mediaList, isVaultUnlocked) {
+                                mapOf(
+                                    "favorites" to mediaList.count { it.isFavorite && it.trashedAt == 0L && !it.isHidden },
+                                    "videos" to mediaList.count { it.isVideo && it.trashedAt == 0L && !it.isHidden },
+                                    "edited" to mediaList.count { it.isEdited && it.trashedAt == 0L && !it.isHidden },
+                                    "vault" to if (isVaultUnlocked) mediaList.count { it.isHidden && it.trashedAt == 0L } else 0,
+                                    "trash" to mediaList.count { it.trashedAt > 0L }
+                                )
+                            }
                             AlbumGrid(
                                 albums = albums,
                                 imageLoader = imageLoader,
@@ -1031,7 +1082,8 @@ fun YourGalleryApp() {
                                 },
                                 onCreateAlbumClick = {
                                     showCreateAlbumDialog = true
-                                }
+                                },
+                                utilityCounts = utilityCounts
                             )
                         }
                     }
@@ -1270,6 +1322,7 @@ fun YourGalleryApp() {
                     }
                 )
             }
+        }
         }
 
         // Info / Details Modal Bottom Sheet
@@ -1794,9 +1847,26 @@ fun YourGalleryApp() {
 
 @Composable
 fun DetailRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-        Text(value, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 14.sp,
+            modifier = Modifier.padding(end = 16.dp)
+        )
+        Text(
+            value,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = Modifier.weight(1f, fill = false)
+        )
     }
 }
 

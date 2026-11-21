@@ -63,7 +63,8 @@ fun MediaGrid(
     onDragSelect: (DeviceMedia) -> Unit = {},
     onSelectGroup: (List<DeviceMedia>) -> Unit = {},
     onDeselectGroup: (List<DeviceMedia>) -> Unit = {},
-    onToggleSelectMode: (() -> Unit)? = null
+    onToggleSelectMode: (() -> Unit)? = null,
+    showTimelineBar: Boolean = true
 ) {
     var timelineZoom by remember { mutableStateOf("All") } // Years, Months, Days, All
     val isSelectionMode = selectedMediaIds.isNotEmpty()
@@ -95,14 +96,13 @@ fun MediaGrid(
     )
 
     Column(Modifier.fillMaxSize()) {
-        // Clean Minimal Header: Timeline Capsule + Item Count
-        PhotosToolbar(
-            timelineZoom = timelineZoom,
-            onTimelineZoomChange = { timelineZoom = it },
-            itemCount = mediaList.size,
-            isSelectionMode = isSelectionMode,
-            onToggleSelectMode = onToggleSelectMode
-        )
+        if (showTimelineBar) {
+            PhotosToolbar(
+                timelineZoom = timelineZoom,
+                onTimelineZoomChange = { timelineZoom = it },
+                itemCount = mediaList.size
+            )
+        }
 
         if (mediaList.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -287,16 +287,27 @@ fun MediaGrid(
                                                 scaleY = if (isSelected) 0.88f else 1f
                                             )
                                     )
-                                    if (isSelected) {
-                                        Icon(
-                                            Icons.Filled.CheckCircle,
-                                            contentDescription = "Selected",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(4.dp)
-                                                .size(22.dp)
-                                        )
+                                    if (isSelectionMode) {
+                                        if (isSelected) {
+                                            Icon(
+                                                Icons.Filled.CheckCircle,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                                    .size(24.dp)
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                                    .size(22.dp)
+                                                    .background(Color.Black.copy(alpha = 0.25f), CircleShape)
+                                                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                                            )
+                                        }
                                     }
                                     if (item.isFavorite && !isSelected) {
                                         Icon(
@@ -487,9 +498,7 @@ fun MediaGrid(
 fun PhotosToolbar(
     timelineZoom: String,
     onTimelineZoomChange: (String) -> Unit,
-    itemCount: Int,
-    isSelectionMode: Boolean = false,
-    onToggleSelectMode: (() -> Unit)? = null
+    itemCount: Int
 ) {
     Row(
         modifier = Modifier
@@ -526,33 +535,12 @@ fun PhotosToolbar(
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (onToggleSelectMode != null) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { onToggleSelectMode() }
-                ) {
-                    Text(
-                        text = if (isSelectionMode) "Done" else "Select",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isSelectionMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-            }
-
-            Text(
-                text = "$itemCount items",
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(
+            text = "$itemCount items",
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
