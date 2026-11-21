@@ -43,6 +43,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -80,7 +81,7 @@ fun InteractiveViewerPager(
     onInfo: (DeviceMedia) -> Unit,
     onDelete: (DeviceMedia) -> Unit,
     onRestore: ((DeviceMedia) -> Unit)? = null,
-    onQuickCrop: ((item: DeviceMedia, scale: Float, offsetX: Float, offsetY: Float, containerSize: IntSize) -> Unit)? = null,
+    onLock: ((DeviceMedia) -> Unit)? = null,
     onSetWallpaper: ((DeviceMedia) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -90,30 +91,13 @@ fun InteractiveViewerPager(
     val currentItem = mediaList.getOrNull(pagerState.currentPage)
     var showChrome by remember { mutableStateOf(true) }
     var isImageZoomedIn by remember { mutableStateOf(false) }
-    var isSlideshowActive by remember { mutableStateOf(false) }
 
     LaunchedEffect(pagerState.currentPage) {
         isImageZoomedIn = false
     }
 
-    // Slideshow Auto-advance with gentle 3.5s timing
-    LaunchedEffect(isSlideshowActive, pagerState.currentPage) {
-        if (isSlideshowActive) {
-            delay(3500L)
-            if (pagerState.currentPage < mediaList.size - 1) {
-                pagerState.animateScrollToPage(pagerState.currentPage + 1)
-            } else {
-                isSlideshowActive = false
-            }
-        }
-    }
-
     BackHandler { 
-        if (isSlideshowActive) {
-            isSlideshowActive = false
-        } else {
-            onClose()
-        }
+        onClose()
     }
 
     Box(
@@ -124,7 +108,7 @@ fun InteractiveViewerPager(
         // Native HorizontalPager for fluid 120Hz swiping
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = !isImageZoomedIn && !isSlideshowActive,
+            userScrollEnabled = !isImageZoomedIn,
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = mediaList[page]
@@ -141,26 +125,18 @@ fun InteractiveViewerPager(
                     ZoomableImageItem(
                         item = item,
                         imageLoader = imageLoader,
-                        isSlideshow = isSlideshowActive,
-                        onSingleTap = { 
-                            if (isSlideshowActive) {
-                                isSlideshowActive = false
-                            } else {
-                                showChrome = !showChrome 
-                            }
-                        },
+                        onSingleTap = { showChrome = !showChrome },
                         onZoomChanged = { isZoomed -> isImageZoomedIn = isZoomed },
                         onDismissRequest = onClose,
-                        onSwipeUpDetails = { currentItem?.let { onInfo(it) } },
-                        onQuickCrop = onQuickCrop
+                        onSwipeUpDetails = { currentItem?.let { onInfo(it) } }
                     )
                 }
             }
         }
 
-        // Top Control Header
+        // Minimal iOS Top Header
         AnimatedVisibility(
-            visible = showChrome && !isSlideshowActive,
+            visible = showChrome,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter)
@@ -168,28 +144,31 @@ fun InteractiveViewerPager(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.Black.copy(alpha = 0.6f))
                     .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
                 currentItem?.let { item ->
+                    val dateStr = remember(item.dateTakenMs) {
+                        java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(item.dateTakenMs))
+                    }
+                    val timeStr = remember(item.dateTakenMs) {
+                        java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(item.dateTakenMs))
+                    }
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                         Text(
-                            text = item.displayName,
+                            text = dateStr,
                             color = Color.White,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp)
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${pagerState.currentPage + 1} of ${mediaList.size}",
+                            text = timeStr,
                             color = Color.LightGray,
                             fontSize = 11.sp
                         )
@@ -197,54 +176,23 @@ fun InteractiveViewerPager(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Slideshow Action
-                    IconButton(onClick = { isSlideshowActive = true }) {
-                        Icon(Icons.Filled.PlayCircleOutline, contentDescription = "Slideshow", tint = Color.White)
-                    }
-
-                    // Wallpaper Action (For Photos)
-                    if (currentItem != null && !currentItem.isVideo) {
-                        IconButton(onClick = { 
-                            if (onSetWallpaper != null) {
-                                onSetWallpaper(currentItem)
-                            } else {
-                                setMediaAsWallpaper(context, currentItem.uri)
+                    currentItem?.let { item ->
+                        if (!item.isVideo && onSetWallpaper != null) {
+                            IconButton(onClick = { onSetWallpaper(item) }) {
+                                Icon(Icons.Filled.Wallpaper, contentDescription = "Wallpaper", tint = Color.White)
                             }
-                        }) {
-                            Icon(Icons.Filled.Wallpaper, contentDescription = "Set Wallpaper", tint = Color.White)
                         }
                     }
+                    IconButton(onClick = { currentItem?.let { onInfo(it) } }) {
+                        Icon(Icons.Filled.Info, contentDescription = "Info", tint = Color.White)
+                    }
                 }
             }
         }
 
-        // Floating Slideshow Active Indicator
+        // Minimal iOS Floating Bottom Bar
         AnimatedVisibility(
-            visible = isSlideshowActive,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 16.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.7f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                modifier = Modifier.clickable { isSlideshowActive = false }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Icon(Icons.Filled.Pause, contentDescription = "Pause", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Playing Slideshow (Tap to pause)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-        }
-
-        // Bottom Control Bar
-        AnimatedVisibility(
-            visible = showChrome && !isSlideshowActive,
+            visible = showChrome,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter)
@@ -283,7 +231,7 @@ fun InteractiveViewerPager(
                             ViewerActionButton(
                                 icon = if (item.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                 label = "Favorite",
-                                tint = if (item.isFavorite) Color.Red else Color.White,
+                                tint = if (item.isFavorite) Color(0xFFFF4081) else Color.White,
                                 onClick = { onFavorite(item) }
                             )
                             if (!item.isVideo) {
@@ -294,9 +242,9 @@ fun InteractiveViewerPager(
                                 )
                             }
                             ViewerActionButton(
-                                icon = Icons.Filled.Info,
-                                label = "Details",
-                                onClick = { onInfo(item) }
+                                icon = Icons.Filled.Lock,
+                                label = "Lock",
+                                onClick = { onLock?.invoke(item) }
                             )
                             ViewerActionButton(
                                 icon = Icons.Filled.Delete,
@@ -336,12 +284,10 @@ fun ViewerActionButton(
 fun ZoomableImageItem(
     item: DeviceMedia, 
     imageLoader: ImageLoader, 
-    isSlideshow: Boolean = false,
     onSingleTap: () -> Unit = {},
     onZoomChanged: (Boolean) -> Unit = {},
     onDismissRequest: () -> Unit = {},
-    onSwipeUpDetails: () -> Unit = {},
-    onQuickCrop: ((item: DeviceMedia, scale: Float, offsetX: Float, offsetY: Float, containerSize: IntSize) -> Unit)? = null
+    onSwipeUpDetails: () -> Unit = {}
 ) {
     val coroutineScope = rememberCoroutineScope()
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -350,15 +296,6 @@ fun ZoomableImageItem(
     val offsetXAnim = remember(item.id) { Animatable(0f) }
     val offsetYAnim = remember(item.id) { Animatable(0f) }
     val dismissYAnim = remember(item.id) { Animatable(0f) }
-
-    // Subtle Ken Burns slow pan/zoom during slideshow mode
-    LaunchedEffect(isSlideshow) {
-        if (isSlideshow) {
-            scaleAnim.animateTo(1.08f, spring(stiffness = Spring.StiffnessVeryLow))
-        } else {
-            scaleAnim.animateTo(1f, spring(stiffness = Spring.StiffnessMediumLow))
-        }
-    }
 
     val isZoomed = scaleAnim.value > 1.05f
 
@@ -513,47 +450,6 @@ fun ZoomableImageItem(
                     alpha = dismissAlpha
                 )
         )
-
-        // Samsung Gallery Signature: Floating Quick Crop Button when zoomed in (> 1.25x)
-        AnimatedVisibility(
-            visible = scaleAnim.value > 1.25f,
-            enter = fadeIn() + scaleIn(initialScale = 0.8f),
-            exit = fadeOut() + scaleOut(targetScale = 0.8f),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(top = 64.dp, start = 16.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Color.Black.copy(alpha = 0.72f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable {
-                        onQuickCrop?.invoke(item, scaleAnim.value, offsetXAnim.value, offsetYAnim.value, containerSize)
-                    }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ContentCut,
-                        contentDescription = "Quick Crop",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Quick Crop",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -570,12 +466,29 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
         }
     }
 
+    var isPlaying by remember { mutableStateOf(true) }
+    var currentPosition by remember { mutableLongStateOf(0L) }
+    var duration by remember { mutableLongStateOf(0L) }
+    var isUserScrubbing by remember { mutableStateOf(false) }
+    var isMuted by remember { mutableStateOf(false) }
+
     LaunchedEffect(isActivePage) {
         if (isActivePage) {
             exoPlayer.playWhenReady = true
         } else {
             exoPlayer.playWhenReady = false
             exoPlayer.pause()
+        }
+    }
+
+    LaunchedEffect(exoPlayer, isActivePage) {
+        while (isActivePage) {
+            isPlaying = exoPlayer.isPlaying
+            if (!isUserScrubbing) {
+                currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+            }
+            duration = exoPlayer.duration.coerceAtLeast(0L)
+            delay(250L)
         }
     }
 
@@ -592,7 +505,6 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
         }
     }
 
-    // Samsung Video Player signature gesture controls: Brightness, Volume, Scrub Seek HUD
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val maxVolume = remember { audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15 }
 
@@ -605,11 +517,6 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
     var containerHeight by remember { mutableIntStateOf(0) }
 
     var isLeftHalf by remember { mutableStateOf(false) }
-    var dragMode by remember { mutableStateOf<String?>(null) } // "vertical" or "horizontal"
-    var dragDeltaSumX by remember { mutableFloatStateOf(0f) }
-    var seekBasePosition by remember { mutableLongStateOf(0L) }
-    var targetSeekPosition by remember { mutableLongStateOf(0L) }
-
     val coroutineScope = rememberCoroutineScope()
 
     Box(
@@ -622,8 +529,8 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
             .pointerInput(containerWidth, containerHeight) {
                 detectTapGestures(
                     onDoubleTap = { offset ->
-                        val duration = exoPlayer.duration
-                        if (duration > 0) {
+                        val dur = exoPlayer.duration
+                        if (dur > 0) {
                             if (offset.x < containerWidth / 2) {
                                 val target = (exoPlayer.currentPosition - 10000L).coerceAtLeast(0L)
                                 exoPlayer.seekTo(target)
@@ -631,7 +538,7 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
                                 hudIcon = Icons.Filled.Replay10
                                 hudText = "-10s (${formatDuration(target)})"
                             } else {
-                                val target = (exoPlayer.currentPosition + 10000L).coerceAtMost(duration)
+                                val target = (exoPlayer.currentPosition + 10000L).coerceAtMost(dur)
                                 exoPlayer.seekTo(target)
                                 hudType = "seek"
                                 hudIcon = Icons.Filled.Forward10
@@ -647,84 +554,50 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
                 )
             }
             .pointerInput(containerWidth, containerHeight) {
-                detectDragGestures(
+                detectVerticalDragGestures(
                     onDragStart = { offset ->
                         isLeftHalf = offset.x < containerWidth / 2
-                        dragMode = null
-                        dragDeltaSumX = 0f
-                        seekBasePosition = exoPlayer.currentPosition
-                        targetSeekPosition = seekBasePosition
                     },
                     onDragEnd = {
-                        if (dragMode == "seek" && exoPlayer.duration > 0) {
-                            exoPlayer.seekTo(targetSeekPosition)
-                        }
-                        dragMode = null
                         coroutineScope.launch {
-                            delay(700)
+                            delay(600)
                             hudType = null
                         }
                     },
                     onDragCancel = {
-                        dragMode = null
                         coroutineScope.launch {
-                            delay(500)
+                            delay(400)
                             hudType = null
                         }
                     },
-                    onDrag = { change, dragAmount ->
+                    onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        if (dragMode == null) {
-                            if (abs(dragAmount.x) > abs(dragAmount.y) * 1.2f) {
-                                dragMode = "seek"
-                            } else if (abs(dragAmount.y) > abs(dragAmount.x) * 1.2f) {
-                                dragMode = "vertical"
+                        val dragRatio = -dragAmount / (containerHeight * 0.7f).coerceAtLeast(1f)
+                        if (isLeftHalf) {
+                            val activity = context as? Activity
+                            val window = activity?.window
+                            if (window != null) {
+                                val currentBrightness = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
+                                val newBrightness = (currentBrightness + dragRatio).coerceIn(0.02f, 1f)
+                                val lp = window.attributes
+                                lp.screenBrightness = newBrightness
+                                window.attributes = lp
+                                hudType = "brightness"
+                                hudIcon = Icons.Filled.BrightnessMedium
+                                hudProgress = newBrightness
+                                hudText = "${(newBrightness * 100).toInt()}%"
                             }
-                        }
-
-                        if (dragMode == "seek") {
-                            val duration = exoPlayer.duration
-                            if (duration > 0) {
-                                dragDeltaSumX += dragAmount.x
-                                val deltaMs = (dragDeltaSumX * 90).toLong()
-                                targetSeekPosition = (seekBasePosition + deltaMs).coerceIn(0L, duration)
-                                val diffSec = (targetSeekPosition - seekBasePosition) / 1000
-                                val sign = if (diffSec >= 0) "+" else ""
-                                hudType = "seek"
-                                hudIcon = if (diffSec >= 0) Icons.Filled.FastForward else Icons.Filled.FastRewind
-                                hudText = "$sign${diffSec}s (${formatDuration(targetSeekPosition)} / ${formatDuration(duration)})"
-                                hudProgress = targetSeekPosition.toFloat() / duration.toFloat()
-                            }
-                        } else if (dragMode == "vertical") {
-                            val dragRatio = -dragAmount.y / (containerHeight * 0.7f).coerceAtLeast(1f)
-                            if (isLeftHalf) {
-                                // Brightness adjustment
-                                val activity = context as? Activity
-                                val window = activity?.window
-                                if (window != null) {
-                                    val currentBrightness = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
-                                    val newBrightness = (currentBrightness + dragRatio).coerceIn(0.02f, 1f)
-                                    val lp = window.attributes
-                                    lp.screenBrightness = newBrightness
-                                    window.attributes = lp
-                                    hudType = "brightness"
-                                    hudIcon = Icons.Filled.BrightnessMedium
-                                    hudProgress = newBrightness
-                                    hudText = "${(newBrightness * 100).toInt()}%"
-                                }
-                            } else {
-                                // Volume adjustment
-                                audioManager?.let { am ->
-                                    val currentVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                    val volDelta = (dragRatio * maxVolume).toInt()
-                                    if (volDelta != 0) {
-                                        val newVol = (currentVol + volDelta).coerceIn(0, maxVolume)
-                                        am.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
-                                        hudType = "volume"
-                                        hudIcon = if (newVol == 0) Icons.AutoMirrored.Filled.VolumeMute else Icons.AutoMirrored.Filled.VolumeUp
-                                        hudProgress = newVol.toFloat() / maxVolume.toFloat()
-                                        hudText = "${((newVol.toFloat() / maxVolume) * 100).toInt()}%"
-                                    }
+                        } else {
+                            audioManager?.let { am ->
+                                val currentVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                val volDelta = (dragRatio * maxVolume).toInt()
+                                if (volDelta != 0) {
+                                    val newVol = (currentVol + volDelta).coerceIn(0, maxVolume)
+                                    am.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
+                                    hudType = "volume"
+                                    hudIcon = if (newVol == 0) Icons.AutoMirrored.Filled.VolumeMute else Icons.AutoMirrored.Filled.VolumeUp
+                                    hudProgress = newVol.toFloat() / maxVolume.toFloat()
+                                    hudText = "${((newVol.toFloat() / maxVolume) * 100).toInt()}%"
                                 }
                             }
                         }
@@ -736,17 +609,103 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = exoPlayer
-                    useController = true
-                    setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
-                        val isVisible = visibility == android.view.View.VISIBLE
-                        if (isVisible != showChrome) {
-                            onSingleTap()
-                        }
-                    })
+                    useController = false
                 }
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        // Sleek Minimal iOS Video Scrubber Bar
+        AnimatedVisibility(
+            visible = showChrome && duration > 0,
+            enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 76.dp, start = 16.dp, end = 16.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = Color.Black.copy(alpha = 0.75f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (exoPlayer.isPlaying) {
+                                exoPlayer.pause()
+                                isPlaying = false
+                            } else {
+                                exoPlayer.play()
+                                isPlaying = true
+                            }
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Text(
+                        text = formatDuration(currentPosition),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+
+                    Slider(
+                        value = if (duration > 0) currentPosition.toFloat() else 0f,
+                        onValueChange = { newPos ->
+                            isUserScrubbing = true
+                            currentPosition = newPos.toLong()
+                        },
+                        onValueChangeFinished = {
+                            exoPlayer.seekTo(currentPosition)
+                            isUserScrubbing = false
+                        },
+                        valueRange = 0f..(duration.toFloat().coerceAtLeast(1f)),
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                        ),
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
+                    )
+
+                    Text(
+                        text = formatDuration(duration),
+                        color = Color.LightGray,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+
+                    IconButton(
+                        onClick = {
+                            isMuted = !isMuted
+                            exoPlayer.volume = if (isMuted) 0f else 1f
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeMute else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isMuted) "Unmute" else "Mute",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
 
         // Glassmorphic Gesture HUD
         AnimatedVisibility(

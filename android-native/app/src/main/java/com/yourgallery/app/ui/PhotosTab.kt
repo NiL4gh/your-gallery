@@ -8,7 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.geometry.Offset
@@ -61,7 +62,8 @@ fun MediaGrid(
     onItemLongClick: (DeviceMedia) -> Unit,
     onDragSelect: (DeviceMedia) -> Unit = {},
     onSelectGroup: (List<DeviceMedia>) -> Unit = {},
-    onDeselectGroup: (List<DeviceMedia>) -> Unit = {}
+    onDeselectGroup: (List<DeviceMedia>) -> Unit = {},
+    onToggleSelectMode: (() -> Unit)? = null
 ) {
     var timelineZoom by remember { mutableStateOf("All") } // Years, Months, Days, All
     val isSelectionMode = selectedMediaIds.isNotEmpty()
@@ -97,7 +99,9 @@ fun MediaGrid(
         PhotosToolbar(
             timelineZoom = timelineZoom,
             onTimelineZoomChange = { timelineZoom = it },
-            itemCount = mediaList.size
+            itemCount = mediaList.size,
+            isSelectionMode = isSelectionMode,
+            onToggleSelectMode = onToggleSelectMode
         )
 
         if (mediaList.isEmpty()) {
@@ -155,33 +159,33 @@ fun MediaGrid(
                     val haptic = LocalHapticFeedback.current
                     var isDragSelecting by remember { mutableStateOf(false) }
 
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(gridColumns),
-                        contentPadding = PaddingValues(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier
+                    val currentSelectedIds by rememberUpdatedState(selectedMediaIds)
+                    val currentMediaList by rememberUpdatedState(mediaList)
+
+                    val gridModifier = if (isSelectionMode) {
+                        Modifier
                             .fillMaxSize()
                             .graphicsLayer(
                                 scaleX = animatedGridScale,
                                 scaleY = animatedGridScale
                             )
-                            .pointerInput(isSelectionMode, mediaList) {
-                                detectDragGesturesAfterLongPress(
+                            .pointerInput(isSelectionMode) {
+                                detectDragGestures(
                                     onDragStart = { offset ->
                                         isDragSelecting = true
-                                        val hit = findItemAtOffset(offset, gridState, mediaList)
+                                        val hit = findItemAtOffset(offset, gridState, currentMediaList)
                                         hit?.let {
-                                            onItemLongClick(it)
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (!currentSelectedIds.contains(it.id)) {
+                                                onDragSelect(it)
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
                                         }
                                     },
                                     onDrag = { change, _ ->
                                         change.consume()
-                                        val hit = findItemAtOffset(change.position, gridState, mediaList)
+                                        val hit = findItemAtOffset(change.position, gridState, currentMediaList)
                                         hit?.let {
-                                            if (!selectedMediaIds.contains(it.id)) {
+                                            if (!currentSelectedIds.contains(it.id)) {
                                                 onDragSelect(it)
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
@@ -197,6 +201,22 @@ fun MediaGrid(
                                     onDragCancel = { isDragSelecting = false }
                                 )
                             }
+                    } else {
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = animatedGridScale,
+                                scaleY = animatedGridScale
+                            )
+                    }
+
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(gridColumns),
+                        contentPadding = PaddingValues(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = gridModifier
                     ) {
                         groupedMedia.forEach { (date, itemsForDate) ->
                             item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
@@ -253,7 +273,9 @@ fun MediaGrid(
                                     AsyncImage(
                                         model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
                                             .data(item.uri)
-                                            .crossfade(true)
+                                            .size(300, 300)
+                                            .precision(coil.size.Precision.INEXACT)
+                                            .crossfade(false)
                                             .build(),
                                         imageLoader = imageLoader,
                                         contentDescription = item.displayName,
@@ -316,23 +338,16 @@ fun MediaGrid(
                         }
                     }
 
-                    // Single Smooth Draggable Date Handle (Zero Duplicate Bars)
+                // Premium Fast-Scroller with Persistent Thumb & Floating Date Capsule
                 var isDraggingScrollbar by remember { mutableStateOf(false) }
+                var dragProgress by remember { mutableFloatStateOf(0f) }
 
-                // Sub-pixel smooth scroll progress calculation (no integer jumping)
                 val scrollData by remember {
                     derivedStateOf {
                         val totalItems = gridState.layoutInfo.totalItemsCount.coerceAtLeast(1)
                         val firstIndex = gridState.firstVisibleItemIndex
-                        val firstOffset = gridState.firstVisibleItemScrollOffset.toFloat()
+                        val progress = (firstIndex.toFloat() / totalItems.toFloat()).coerceIn(0f, 1f)
                         val visibleItems = gridState.layoutInfo.visibleItemsInfo
-                        val avgItemHeight = if (visibleItems.isNotEmpty()) {
-                            visibleItems.sumOf { it.size.height }.toFloat() / visibleItems.size
-                        } else 150f
-                        
-                        val exactItemPos = firstIndex.toFloat() + (firstOffset / avgItemHeight.coerceAtLeast(1f))
-                        val progress = (exactItemPos / totalItems.toFloat()).coerceIn(0f, 1f)
-                        
                         val firstMediaKey = visibleItems.firstOrNull { it.key is Long }?.key as? Long
                         val media = if (firstMediaKey != null) {
                             mediaList.find { it.id == firstMediaKey }
@@ -346,57 +361,117 @@ fun MediaGrid(
 
                 if (mediaList.isNotEmpty()) {
                     val (totalGridItems, scrollProgress, currentVisibleMedia) = scrollData
-                    val capsuleHeightDp = 32.dp
-                    val capsuleHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { capsuleHeightDp.toPx() }
-                    val capsuleYPx = (scrollProgress * (maxHeightPx - capsuleHeightPx)).coerceIn(0f, maxHeightPx - capsuleHeightPx)
-                    
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val thumbHeightDp = 52.dp
+                    val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
+                    val activeProgress = if (isDraggingScrollbar) dragProgress else scrollProgress
+                    val thumbYPx = (activeProgress * (maxHeightPx - thumbHeightPx)).coerceIn(0f, (maxHeightPx - thumbHeightPx).coerceAtLeast(0f))
+
                     val isScrollActive = gridState.isScrollInProgress || isDraggingScrollbar
-                    val alpha by androidx.compose.animation.core.animateFloatAsState(
+                    val thumbAlpha by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (isScrollActive) 1f else 0.4f,
+                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 200),
+                        label = "thumbAlpha"
+                    )
+                    val bubbleAlpha by androidx.compose.animation.core.animateFloatAsState(
                         targetValue = if (isScrollActive) 1f else 0f,
-                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 300),
-                        label = "scrollbarAlpha"
+                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 200),
+                        label = "bubbleAlpha"
                     )
 
-                    if (alpha > 0f) {
-                        currentVisibleMedia?.let { media ->
+                    val displayMedia = if (isDraggingScrollbar) {
+                        val estIndex = (dragProgress * (mediaList.size - 1)).toInt().coerceIn(0, (mediaList.size - 1).coerceAtLeast(0))
+                        mediaList.getOrNull(estIndex)
+                    } else {
+                        currentVisibleMedia
+                    }
+
+                    // 36dp Wide Right-Edge Touch Strip for effortless grabbing
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(36.dp)
+                            .pointerInput(totalGridItems, maxHeightPx) {
+                                detectTapGestures(
+                                    onPress = { offset ->
+                                        isDraggingScrollbar = true
+                                        val progress = (offset.y / maxHeightPx).coerceIn(0f, 1f)
+                                        dragProgress = progress
+                                        val targetGridItem = (progress * (totalGridItems - 1)).toInt().coerceIn(0, totalGridItems - 1)
+                                        coroutineScope.launch { gridState.scrollToItem(targetGridItem) }
+                                        tryAwaitRelease()
+                                        isDraggingScrollbar = false
+                                    }
+                                )
+                            }
+                            .pointerInput(totalGridItems, maxHeightPx) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { offset ->
+                                        isDraggingScrollbar = true
+                                        val progress = (offset.y / maxHeightPx).coerceIn(0f, 1f)
+                                        dragProgress = progress
+                                        val targetGridItem = (progress * (totalGridItems - 1)).toInt().coerceIn(0, totalGridItems - 1)
+                                        coroutineScope.launch { gridState.scrollToItem(targetGridItem) }
+                                    },
+                                    onDragEnd = { isDraggingScrollbar = false },
+                                    onDragCancel = { isDraggingScrollbar = false },
+                                    onVerticalDrag = { change, _ ->
+                                        change.consume()
+                                        val progress = (change.position.y / maxHeightPx).coerceIn(0f, 1f)
+                                        dragProgress = progress
+                                        val targetGridItem = (progress * (totalGridItems - 1)).toInt().coerceIn(0, totalGridItems - 1)
+                                        coroutineScope.launch { gridState.scrollToItem(targetGridItem) }
+                                    }
+                                )
+                            }
+                    ) {
+                        // Visual Thumb
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 4.dp)
+                                .offset(y = with(density) { thumbYPx.toDp() })
+                                .width(if (isDraggingScrollbar) 6.dp else 4.dp)
+                                .height(thumbHeightDp)
+                                .graphicsLayer { this.alpha = thumbAlpha }
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (isDraggingScrollbar) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                )
+                        )
+                    }
+
+                    // Floating Date Capsule (beside thumb)
+                    if (bubbleAlpha > 0f) {
+                        displayMedia?.let { media ->
                             val dateText = SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date(media.dateTakenMs))
-                            
+                            val bubbleOffsetMargin = with(density) { 8.dp.toPx() }
+                            val bubbleHeightEstimate = with(density) { 36.dp.toPx() }
+                            val bubbleYPx = (thumbYPx + (thumbHeightPx - bubbleHeightEstimate) / 2f)
+                                .coerceIn(bubbleOffsetMargin, (maxHeightPx - bubbleHeightEstimate - bubbleOffsetMargin).coerceAtLeast(bubbleOffsetMargin))
+
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(end = 6.dp)
-                                    .offset(y = with(androidx.compose.ui.platform.LocalDensity.current) { capsuleYPx.toDp() })
-                                    .graphicsLayer { this.alpha = alpha }
-                                    .clip(CircleShape)
-                                    .background(if (isDraggingScrollbar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(end = 44.dp)
+                                    .offset(y = with(density) { bubbleYPx.toDp() })
+                                    .graphicsLayer { this.alpha = bubbleAlpha }
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f))
                                     .border(
                                         width = 1.dp,
-                                        color = if (isDraggingScrollbar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                        shape = CircleShape
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                        shape = RoundedCornerShape(16.dp)
                                     )
-                                    .pointerInput(totalGridItems, maxHeightPx) {
-                                        detectDragGestures(
-                                            onDragStart = { isDraggingScrollbar = true },
-                                            onDragEnd = { isDraggingScrollbar = false },
-                                            onDragCancel = { isDraggingScrollbar = false },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                val deltaFraction = dragAmount.y / (maxHeightPx - capsuleHeightPx).coerceAtLeast(1f)
-                                                val newProgress = (scrollProgress + deltaFraction).coerceIn(0f, 1f)
-                                                val targetGridItem = (newProgress * (totalGridItems - 1)).toInt().coerceIn(0, totalGridItems - 1)
-                                                coroutineScope.launch {
-                                                    gridState.scrollToItem(targetGridItem)
-                                                }
-                                            }
-                                        )
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
                             ) {
                                 Text(
                                     text = dateText,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isDraggingScrollbar) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -412,7 +487,9 @@ fun MediaGrid(
 fun PhotosToolbar(
     timelineZoom: String,
     onTimelineZoomChange: (String) -> Unit,
-    itemCount: Int
+    itemCount: Int,
+    isSelectionMode: Boolean = false,
+    onToggleSelectMode: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
@@ -449,12 +526,33 @@ fun PhotosToolbar(
             }
         }
 
-        Text(
-            text = "$itemCount items",
-            fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onToggleSelectMode != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSelectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onToggleSelectMode() }
+                ) {
+                    Text(
+                        text = if (isSelectionMode) "Done" else "Select",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isSelectionMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+
+            Text(
+                text = "$itemCount items",
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

@@ -105,8 +105,13 @@ fun YourGalleryApp() {
     var gridColumns by remember { mutableIntStateOf(prefs.getInt("grid_columns", 3)) }
 
     // Multi-select state
+    var isSelectionModeActive by remember { mutableStateOf(false) }
     var selectedMediaIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    val isSelectionMode = selectedMediaIds.isNotEmpty()
+    val isSelectionMode = isSelectionModeActive || selectedMediaIds.isNotEmpty()
+    val clearSelection = {
+        selectedMediaIds = emptySet()
+        isSelectionModeActive = false
+    }
 
     // Album detail navigation state
     var selectedAlbum by remember { mutableStateOf<Album?>(null) }
@@ -145,6 +150,7 @@ fun YourGalleryApp() {
     var albumToManage by remember { mutableStateOf<Album?>(null) }
     var showRenameAlbumDialog by remember { mutableStateOf(false) }
     var showDeleteAlbumDialog by remember { mutableStateOf(false) }
+    var showContextualMenu by remember { mutableStateOf(false) }
 
     // Hoisted Grid States so scroll position is NEVER lost across navigation/viewer/feature pages!
     val photosGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
@@ -188,12 +194,25 @@ fun YourGalleryApp() {
         }
     }
 
-    // Configure Coil for Video Thumbnails
+    // Configure Coil for Video Thumbnails & Memory / Disk Cache Budget
     val imageLoader = remember {
         ImageLoader.Builder(context)
+            .memoryCache {
+                coil.memory.MemoryCache.Builder(context)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                coil.disk.DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(250L * 1024 * 1024)
+                    .build()
+            }
             .components {
                 add(VideoFrameDecoder.Factory())
             }
+            .crossfade(true)
+            .respectCacheHeaders(false)
             .build()
     }
 
@@ -214,9 +233,18 @@ fun YourGalleryApp() {
 
     LaunchedEffect(permissionGranted) {
         if (permissionGranted) {
-            mediaList = withContext(Dispatchers.IO) {
+            // Stage 1: Load initial 120 items immediately (<50ms) to populate screen with zero delay
+            val initial = withContext(Dispatchers.IO) {
+                MediaRepository.loadInitialDeviceMedia(context, 120)
+            }
+            if (mediaList.isEmpty()) {
+                mediaList = initial
+            }
+            // Stage 2: Load complete library in background
+            val full = withContext(Dispatchers.IO) {
                 MediaRepository.loadAllDeviceMedia(context)
             }
+            mediaList = full
         }
     }
 
@@ -349,7 +377,7 @@ fun YourGalleryApp() {
             editorTarget != null -> editorTarget = null
             compareTargets != null -> compareTargets = null
             viewerState != null -> viewerState = null
-            isSelectionMode -> selectedMediaIds = emptySet()
+            isSelectionMode -> clearSelection()
             selectedAlbum != null -> selectedAlbum = null
         }
     }
@@ -358,8 +386,11 @@ fun YourGalleryApp() {
         Scaffold(
             topBar = {
                 if (isSelectionMode) {
-                    val selectedItems = remember(mediaList, selectedMediaIds) {
-                        mediaList.filter { selectedMediaIds.contains(it.id) }
+                    val currentPool = remember(activeTab, selectedAlbum, mediaList) {
+                        if (activeTab == 1 && selectedAlbum != null) selectedAlbum!!.mediaList else mediaList
+                    }
+                    val selectedItems = remember(currentPool, selectedMediaIds) {
+                        currentPool.filter { selectedMediaIds.contains(it.id) }
                     }
                     val selectedTotalBytes = remember(selectedItems) {
                         selectedItems.sumOf { it.sizeBytes }
@@ -367,7 +398,11 @@ fun YourGalleryApp() {
                     TopAppBar(
                         title = {
                             Column {
-                                Text("${selectedMediaIds.size} Selected", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text(
+                                    text = if (selectedMediaIds.isEmpty()) "Select items" else "${selectedMediaIds.size} Selected",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp
+                                )
                                 if (selectedTotalBytes > 0) {
                                     Text(
                                         Formatter.formatFileSize(context, selectedTotalBytes),
@@ -378,20 +413,20 @@ fun YourGalleryApp() {
                             }
                         },
                         navigationIcon = {
-                            IconButton(onClick = { selectedMediaIds = emptySet() }) {
+                            IconButton(onClick = { clearSelection() }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Clear Selection")
                             }
                         },
                         actions = {
                             TextButton(onClick = {
-                                if (selectedMediaIds.size >= mediaList.size) {
-                                    selectedMediaIds = emptySet()
+                                if (selectedMediaIds.size >= currentPool.size) {
+                                    clearSelection()
                                 } else {
-                                    selectedMediaIds = mediaList.map { it.id }.toSet()
+                                    selectedMediaIds = currentPool.map { it.id }.toSet()
                                 }
                             }) {
                                 Text(
-                                    text = if (selectedMediaIds.size >= mediaList.size) "Deselect All" else "Select All",
+                                    text = if (selectedMediaIds.size >= currentPool.size) "Deselect All" else "Select All",
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -443,16 +478,171 @@ fun YourGalleryApp() {
                             }
                         },
                         actions = {
-                            if (activeTab == 1 && selectedAlbum?.name == "Recently Deleted") {
-                                TextButton(onClick = { showEmptyTrashDialog = true }) {
-                                    Text("Empty Trash", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
+                            when {
+                                activeTab == 1 && selectedAlbum?.name == "Recently Deleted" -> {
+                                    TextButton(onClick = { showEmptyTrashDialog = true }) {
+                                        Text("Empty Trash", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
+                                    }
                                 }
-                            } else {
-                                IconButton(onClick = { isSearching = true }) {
-                                    Icon(Icons.Filled.Search, contentDescription = "Search Photos")
+                                activeTab == 1 && selectedAlbum != null -> {
+                                    // Contextual Album Detail actions
+                                    TextButton(onClick = { isSelectionModeActive = true }) {
+                                        Text("Select", fontWeight = FontWeight.Bold)
+                                    }
+                                    IconButton(onClick = { showContextualMenu = true }) {
+                                        Icon(Icons.Filled.MoreVert, contentDescription = "Album Menu")
+                                    }
+                                    DropdownMenu(
+                                        expanded = showContextualMenu,
+                                        onDismissRequest = { showContextualMenu = false }
+                                    ) {
+                                        val isCustom = selectedAlbum?.name !in listOf("Camera", "Videos", "Screenshots", "Downloads", "Favorites", "Locked Vault", "Recently Deleted")
+                                        if (isCustom) {
+                                            DropdownMenuItem(
+                                                text = { Text("Rename Album") },
+                                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                                onClick = {
+                                                    showContextualMenu = false
+                                                    albumToManage = selectedAlbum
+                                                    showRenameAlbumDialog = true
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Delete Album") },
+                                                leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = Color(0xFFFF5252)) },
+                                                onClick = {
+                                                    showContextualMenu = false
+                                                    albumToManage = selectedAlbum
+                                                    showDeleteAlbumDialog = true
+                                                }
+                                            )
+                                            HorizontalDivider()
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Theme & Settings") },
+                                            leadingIcon = { Icon(Icons.Filled.Palette, contentDescription = null) },
+                                            onClick = {
+                                                showContextualMenu = false
+                                                showThemesSheet = true
+                                            }
+                                        )
+                                    }
                                 }
-                                IconButton(onClick = { showThemesSheet = true }) {
-                                    Icon(Icons.Filled.MoreVert, contentDescription = "Themes & Options")
+                                activeTab == 1 && selectedAlbum == null -> {
+                                    // Contextual Albums list actions
+                                    IconButton(onClick = { showCreateAlbumDialog = true }) {
+                                        Icon(Icons.Filled.Add, contentDescription = "New Album")
+                                    }
+                                    IconButton(onClick = { showContextualMenu = true }) {
+                                        Icon(Icons.Filled.MoreVert, contentDescription = "Albums Menu")
+                                    }
+                                    DropdownMenu(
+                                        expanded = showContextualMenu,
+                                        onDismissRequest = { showContextualMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("New Album") },
+                                            leadingIcon = { Icon(Icons.Filled.CreateNewFolder, contentDescription = null) },
+                                            onClick = {
+                                                showContextualMenu = false
+                                                showCreateAlbumDialog = true
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Locked Vault") },
+                                            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                                            onClick = {
+                                                showContextualMenu = false
+                                                if (isVaultUnlocked) {
+                                                    val hidden = mediaList.filter { it.isHidden && it.trashedAt == 0L }
+                                                    selectedAlbum = Album("Locked Vault", hidden.firstOrNull(), hidden.size, hidden)
+                                                } else {
+                                                    showVaultPinModal = true
+                                                }
+                                            }
+                                        )
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text("Theme & Settings") },
+                                            leadingIcon = { Icon(Icons.Filled.Palette, contentDescription = null) },
+                                            onClick = {
+                                                showContextualMenu = false
+                                                showThemesSheet = true
+                                            }
+                                        )
+                                    }
+                                }
+                                activeTab == 0 -> {
+                                    // Contextual Photos Tab actions
+                                    TextButton(onClick = { isSelectionModeActive = true }) {
+                                        Text("Select", fontWeight = FontWeight.Bold)
+                                    }
+                                    IconButton(onClick = { isSearching = true }) {
+                                        Icon(Icons.Filled.Search, contentDescription = "Search Photos")
+                                    }
+                                    IconButton(onClick = { showContextualMenu = true }) {
+                                        Icon(Icons.Filled.MoreVert, contentDescription = "Photos Menu")
+                                    }
+                                    DropdownMenu(
+                                        expanded = showContextualMenu,
+                                        onDismissRequest = { showContextualMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Select Items") },
+                                            leadingIcon = { Icon(Icons.Filled.CheckCircleOutline, contentDescription = null) },
+                                            onClick = {
+                                                showContextualMenu = false
+                                                isSelectionModeActive = true
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (sortOrder == SortOrder.DATE_DESC) "Sort: Oldest First" else "Sort: Newest First") },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
+                                            onClick = {
+                                                showContextualMenu = false
+                                                val newSort = if (sortOrder == SortOrder.DATE_DESC) SortOrder.DATE_ASC else SortOrder.DATE_DESC
+                                                sortOrder = newSort
+                                                prefs.edit().putString("sort_order", newSort.name).apply()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Grid Density (${gridColumns} Cols)") },
+                                            leadingIcon = { Icon(Icons.Filled.GridOn, contentDescription = null) },
+                                            onClick = {
+                                                showContextualMenu = false
+                                                val nextCols = if (gridColumns >= 5) 2 else gridColumns + 1
+                                                gridColumns = nextCols
+                                                prefs.edit().putInt("grid_columns", nextCols).apply()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Locked Vault") },
+                                            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                                            onClick = {
+                                                showContextualMenu = false
+                                                if (isVaultUnlocked) {
+                                                    val hidden = mediaList.filter { it.isHidden && it.trashedAt == 0L }
+                                                    selectedAlbum = Album("Locked Vault", hidden.firstOrNull(), hidden.size, hidden)
+                                                } else {
+                                                    showVaultPinModal = true
+                                                }
+                                            }
+                                        )
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text("Theme & Settings") },
+                                            leadingIcon = { Icon(Icons.Filled.Palette, contentDescription = null) },
+                                            onClick = {
+                                                showContextualMenu = false
+                                                showThemesSheet = true
+                                            }
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    IconButton(onClick = { showThemesSheet = true }) {
+                                        Icon(Icons.Filled.MoreVert, contentDescription = "Themes & Options")
+                                    }
                                 }
                             }
                         }
@@ -614,7 +804,7 @@ fun YourGalleryApp() {
                                 onClick = {
                                     activeTab = idx
                                     if (idx != 1) selectedAlbum = null
-                                    selectedMediaIds = emptySet()
+                                    clearSelection()
                                 },
                                 icon = { Icon(icon, contentDescription = label) },
                                 label = { Text(label) }
@@ -663,6 +853,7 @@ fun YourGalleryApp() {
                                     }
                                 },
                                 onItemLongClick = { item ->
+                                    isSelectionModeActive = true
                                     selectedMediaIds = if (selectedMediaIds.contains(item.id)) selectedMediaIds - item.id else selectedMediaIds + item.id
                                 },
                                 onDragSelect = { item ->
@@ -671,12 +862,16 @@ fun YourGalleryApp() {
                                     }
                                 },
                                 onSelectGroup = { group ->
+                                    isSelectionModeActive = true
                                     selectedMediaIds = selectedMediaIds + group.map { it.id }
                                 },
                                 onDeselectGroup = { group ->
                                     selectedMediaIds = selectedMediaIds - group.map { it.id }.toSet()
-                            }
-                        )
+                                },
+                                onToggleSelectMode = {
+                                    if (isSelectionMode) clearSelection() else isSelectionModeActive = true
+                                }
+                            )
                     }
                     1 -> { // Albums View
                         val albums = remember(displayedMedia, customAlbumNames) { MediaRepository.groupIntoAlbums(displayedMedia, customAlbumNames) }
@@ -684,7 +879,7 @@ fun YourGalleryApp() {
                             // Find the updated album reference
                             val activeAlbum = albums.find { it.name == selectedAlbum!!.name } ?: selectedAlbum!!
                             BackHandler { 
-                                if (isSelectionMode) selectedMediaIds = emptySet() else selectedAlbum = null 
+                                if (isSelectionMode) clearSelection() else selectedAlbum = null 
                             }
                             if (activeAlbum.mediaList.isEmpty()) {
                                 Column(
@@ -719,6 +914,7 @@ fun YourGalleryApp() {
                                         }
                                     },
                                     onItemLongClick = { item ->
+                                        isSelectionModeActive = true
                                         selectedMediaIds = if (selectedMediaIds.contains(item.id)) selectedMediaIds - item.id else selectedMediaIds + item.id
                                     },
                                     onDragSelect = { item ->
@@ -727,10 +923,14 @@ fun YourGalleryApp() {
                                         }
                                     },
                                     onSelectGroup = { group ->
+                                        isSelectionModeActive = true
                                         selectedMediaIds = selectedMediaIds + group.map { it.id }
                                     },
                                     onDeselectGroup = { group ->
                                         selectedMediaIds = selectedMediaIds - group.map { it.id }.toSet()
+                                    },
+                                    onToggleSelectMode = {
+                                        if (isSelectionMode) clearSelection() else isSelectionModeActive = true
                                     }
                                 )
                             }
@@ -886,19 +1086,17 @@ fun YourGalleryApp() {
                         }
                         viewerState = null
                     },
-                    onQuickCrop = { item, scale, offsetX, offsetY, containerSize ->
-                        coroutineScope.launch {
-                            val croppedUri = performQuickCrop(context, item, scale, offsetX, offsetY, containerSize)
-                            if (croppedUri != null) {
-                                Toast.makeText(context, "Quick Crop saved to Pictures/YourGallery", Toast.LENGTH_SHORT).show()
-                                val refreshed = withContext(Dispatchers.IO) {
-                                    MediaRepository.loadAllDeviceMedia(context)
-                                }
-                                mediaList = refreshed
-                            } else {
-                                Toast.makeText(context, "Quick Crop failed", Toast.LENGTH_SHORT).show()
-                            }
+                    onLock = { item ->
+                        val newHidden = !item.isHidden
+                        mediaList = mediaList.map { if (it.id == item.id) it.copy(isHidden = newHidden) else it }
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val db = GalleryDatabase.getDatabase(context)
+                            val dao = db.mediaStateDao()
+                            val state = dao.getState(item.id) ?: MediaState(item.id)
+                            dao.insertOrUpdate(state.copy(isHidden = newHidden))
                         }
+                        Toast.makeText(context, if (newHidden) "Moved to Private Vault" else "Unhidden from Vault", Toast.LENGTH_SHORT).show()
+                        viewerState = null
                     },
                     onSetWallpaper = { item ->
                         setMediaAsWallpaper(context, item.uri)
