@@ -40,6 +40,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -103,6 +104,7 @@ fun YourGalleryApp() {
         mutableStateOf(try { SortOrder.valueOf(saved ?: SortOrder.DATE_DESC.name) } catch (_: Exception) { SortOrder.DATE_DESC })
     }
     var gridColumns by remember { mutableIntStateOf(prefs.getInt("grid_columns", 3)) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     // Multi-select state
     var isSelectionModeActive by remember { mutableStateOf(false) }
@@ -190,7 +192,7 @@ fun YourGalleryApp() {
             mediaList = MediaRepository.loadAllDeviceMedia(context)
             viewerState = null
             deleteConfirmTargets = null
-            selectedMediaIds = emptySet()
+            clearSelection()
         }
     }
 
@@ -301,7 +303,7 @@ fun YourGalleryApp() {
         }
         permanentDeleteTargets = null
         deleteConfirmTargets = null
-        selectedMediaIds = emptySet()
+        clearSelection()
 
         // BACKGROUND STORAGE & DB DELETION
         coroutineScope.launch(Dispatchers.IO) {
@@ -335,7 +337,7 @@ fun YourGalleryApp() {
             }
         }
         deleteConfirmTargets = null
-        selectedMediaIds = emptySet()
+        clearSelection()
 
         // BACKGROUND DB UPDATE
         coroutineScope.launch(Dispatchers.IO) {
@@ -345,6 +347,27 @@ fun YourGalleryApp() {
             items.forEach { item ->
                 val state = dao.getState(item.id) ?: MediaState(item.id)
                 dao.insertOrUpdate(state.copy(trashedAt = now))
+            }
+        }
+
+        // SNACKBAR WITH UNDO
+        coroutineScope.launch {
+            val count = items.size
+            val result = snackbarHostState.showSnackbar(
+                message = if (count == 1) "1 item moved to Trash" else "$count items moved to Trash",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                mediaList = mediaList.map { if (it.id in trashedIds) it.copy(trashedAt = 0L) else it }
+                coroutineScope.launch(Dispatchers.IO) {
+                    val db = GalleryDatabase.getDatabase(context)
+                    val dao = db.mediaStateDao()
+                    items.forEach { item ->
+                        val state = dao.getState(item.id) ?: MediaState(item.id)
+                        dao.insertOrUpdate(state.copy(trashedAt = 0L))
+                    }
+                }
             }
         }
     }
@@ -384,6 +407,7 @@ fun YourGalleryApp() {
 
     GalleryTheme(darkMode = darkMode) {
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 if (isSelectionMode) {
                     val currentPool = remember(activeTab, selectedAlbum, mediaList) {
@@ -650,165 +674,189 @@ fun YourGalleryApp() {
                 }
             },
             bottomBar = {
-                if (isSelectionMode) {
-                    BottomAppBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        val selectedItems = remember(mediaList, selectedMediaIds) {
-                            mediaList.filter { selectedMediaIds.contains(it.id) }
-                        }
-                        val isInTrash = selectedAlbum?.name == "Recently Deleted"
-                        val isInVault = selectedAlbum?.name == "Locked Vault"
+                AnimatedContent(
+                    targetState = isSelectionMode,
+                    transitionSpec = {
+                        (slideInVertically(initialOffsetY = { it }) + fadeIn()) togetherWith
+                        (slideOutVertically(targetOffsetY = { it }) + fadeOut())
+                    },
+                    label = "BottomBarTransition"
+                ) { selectionModeActive ->
+                    if (selectionModeActive) {
+                        BottomAppBar(containerColor = MaterialTheme.colorScheme.surface) {
+                            val currentSourceList = remember(activeTab, selectedAlbum, mediaList) {
+                                if (activeTab == 1 && selectedAlbum != null) selectedAlbum!!.mediaList else mediaList
+                            }
+                            val selectedItems = remember(currentSourceList, selectedMediaIds) {
+                                currentSourceList.filter { selectedMediaIds.contains(it.id) }
+                            }
+                            val hasSelection = selectedItems.isNotEmpty()
+                            val isInTrash = selectedAlbum?.name == "Recently Deleted"
+                            val isInVault = selectedAlbum?.name == "Locked Vault"
 
-                        if (isInTrash) {
-                            SelectionActionButton(
-                                icon = Icons.Filled.Restore,
-                                label = "Restore",
-                                onClick = {
-                                    val selectedSet = selectedMediaIds.toSet()
-                                    mediaList = mediaList.map { if (it.id in selectedSet) it.copy(trashedAt = 0L) else it }
-                                    coroutineScope.launch(Dispatchers.IO) {
-                                        val db = GalleryDatabase.getDatabase(context)
-                                        val dao = db.mediaStateDao()
-                                        selectedItems.forEach { item ->
-                                            val state = dao.getState(item.id) ?: MediaState(item.id)
-                                            dao.insertOrUpdate(state.copy(trashedAt = 0L))
-                                        }
-                                    }
-                                    selectedMediaIds = emptySet()
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            SelectionActionButton(
-                                icon = Icons.Filled.DeleteForever,
-                                label = "Delete",
-                                tint = Color(0xFFFF5252),
-                                onClick = {
-                                    permanentDeleteTargets = selectedItems
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        } else if (isInVault) {
-                            SelectionActionButton(
-                                icon = Icons.Filled.LockOpen,
-                                label = "Unhide",
-                                onClick = {
-                                    val selectedSet = selectedMediaIds.toSet()
-                                    mediaList = mediaList.map { if (it.id in selectedSet) it.copy(isHidden = false) else it }
-                                    coroutineScope.launch(Dispatchers.IO) {
-                                        val db = GalleryDatabase.getDatabase(context)
-                                        val dao = db.mediaStateDao()
-                                        selectedItems.forEach { item ->
-                                            val state = dao.getState(item.id) ?: MediaState(item.id)
-                                            dao.insertOrUpdate(state.copy(isHidden = false))
-                                        }
-                                    }
-                                    selectedMediaIds = emptySet()
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            SelectionActionButton(
-                                icon = Icons.Filled.Delete,
-                                label = "Trash",
-                                tint = Color(0xFFFF5252),
-                                onClick = {
-                                    performTrash(selectedItems)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        } else {
-                            SelectionActionButton(
-                                icon = Icons.Filled.FavoriteBorder,
-                                label = "Favorite",
-                                onClick = { 
-                                    val selectedSet = selectedMediaIds.toSet()
-                                    val anyNotFav = selectedItems.any { !it.isFavorite }
-                                    mediaList = mediaList.map { 
-                                        if (it.id in selectedSet) it.copy(isFavorite = anyNotFav) else it 
-                                    }
-                                    // Retain selection so user does not lose their place!
-                                    coroutineScope.launch(Dispatchers.IO) {
-                                        val db = GalleryDatabase.getDatabase(context)
-                                        val dao = db.mediaStateDao()
-                                        selectedItems.forEach { item ->
-                                            val state = dao.getState(item.id) ?: MediaState(item.id)
-                                            dao.insertOrUpdate(state.copy(isFavorite = anyNotFav))
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            SelectionActionButton(
-                                icon = Icons.Filled.LibraryAdd,
-                                label = "Album",
-                                onClick = { showAddToAlbumDialog = true },
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            SelectionActionButton(
-                                icon = Icons.Filled.Share,
-                                label = "Share",
-                                onClick = { shareMedia(selectedItems) },
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            SelectionActionButton(
-                                icon = Icons.Filled.Lock,
-                                label = "Vault",
-                                onClick = { showVaultConfirmDialog = true },
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            if (selectedItems.size in 2..4) {
+                            if (isInTrash) {
                                 SelectionActionButton(
-                                    icon = Icons.Filled.Compare,
-                                    label = "Compare",
-                                    onClick = { compareTargets = selectedItems },
+                                    icon = Icons.Filled.Restore,
+                                    label = "Restore",
+                                    enabled = hasSelection,
+                                    onClick = {
+                                        val selectedSet = selectedMediaIds.toSet()
+                                        mediaList = mediaList.map { if (it.id in selectedSet) it.copy(trashedAt = 0L) else it }
+                                        coroutineScope.launch(Dispatchers.IO) {
+                                            val db = GalleryDatabase.getDatabase(context)
+                                            val dao = db.mediaStateDao()
+                                            selectedItems.forEach { item ->
+                                                val state = dao.getState(item.id) ?: MediaState(item.id)
+                                                dao.insertOrUpdate(state.copy(trashedAt = 0L))
+                                            }
+                                        }
+                                        clearSelection()
+                                    },
                                     modifier = Modifier.weight(1f)
                                 )
-                            }
-
-                            if (selectedItems.size in 2..6 && selectedItems.all { !it.isVideo }) {
                                 SelectionActionButton(
-                                    icon = Icons.Filled.DashboardCustomize,
-                                    label = "Collage",
-                                    onClick = { collageTargets = selectedItems },
+                                    icon = Icons.Filled.DeleteForever,
+                                    label = "Delete",
+                                    tint = Color(0xFFFF5252),
+                                    enabled = hasSelection,
+                                    onClick = {
+                                        permanentDeleteTargets = selectedItems
+                                    },
                                     modifier = Modifier.weight(1f)
                                 )
-                            }
-
-                            SelectionActionButton(
-                                icon = Icons.Filled.Delete,
-                                label = "Trash",
-                                tint = Color(0xFFFF5252),
-                                onClick = { 
-                                    if (System.currentTimeMillis() < deleteSnoozeUntil) {
+                            } else if (isInVault) {
+                                SelectionActionButton(
+                                    icon = Icons.Filled.LockOpen,
+                                    label = "Unhide",
+                                    enabled = hasSelection,
+                                    onClick = {
+                                        val selectedSet = selectedMediaIds.toSet()
+                                        mediaList = mediaList.map { if (it.id in selectedSet) it.copy(isHidden = false) else it }
+                                        coroutineScope.launch(Dispatchers.IO) {
+                                            val db = GalleryDatabase.getDatabase(context)
+                                            val dao = db.mediaStateDao()
+                                            selectedItems.forEach { item ->
+                                                val state = dao.getState(item.id) ?: MediaState(item.id)
+                                                dao.insertOrUpdate(state.copy(isHidden = false))
+                                            }
+                                        }
+                                        clearSelection()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SelectionActionButton(
+                                    icon = Icons.Filled.Delete,
+                                    label = "Trash",
+                                    tint = Color(0xFFFF5252),
+                                    enabled = hasSelection,
+                                    onClick = {
                                         performTrash(selectedItems)
-                                    } else {
-                                        deleteConfirmTargets = selectedItems
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                SelectionActionButton(
+                                    icon = Icons.Filled.FavoriteBorder,
+                                    label = "Favorite",
+                                    enabled = hasSelection,
+                                    onClick = { 
+                                        val selectedSet = selectedMediaIds.toSet()
+                                        val anyNotFav = selectedItems.any { !it.isFavorite }
+                                        mediaList = mediaList.map { 
+                                            if (it.id in selectedSet) it.copy(isFavorite = anyNotFav) else it 
+                                        }
+                                        // Retain selection so user does not lose their place!
+                                        coroutineScope.launch(Dispatchers.IO) {
+                                            val db = GalleryDatabase.getDatabase(context)
+                                            val dao = db.mediaStateDao()
+                                            selectedItems.forEach { item ->
+                                                val state = dao.getState(item.id) ?: MediaState(item.id)
+                                                dao.insertOrUpdate(state.copy(isFavorite = anyNotFav))
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                SelectionActionButton(
+                                    icon = Icons.Filled.LibraryAdd,
+                                    label = "Album",
+                                    enabled = hasSelection,
+                                    onClick = { showAddToAlbumDialog = true },
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                SelectionActionButton(
+                                    icon = Icons.Filled.Share,
+                                    label = "Share",
+                                    enabled = hasSelection,
+                                    onClick = { shareMedia(selectedItems) },
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                SelectionActionButton(
+                                    icon = Icons.Filled.Lock,
+                                    label = "Vault",
+                                    enabled = hasSelection,
+                                    onClick = { showVaultConfirmDialog = true },
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                if (selectedItems.size in 2..4) {
+                                    SelectionActionButton(
+                                        icon = Icons.Filled.Compare,
+                                        label = "Compare",
+                                        enabled = hasSelection,
+                                        onClick = { compareTargets = selectedItems },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                if (selectedItems.size in 2..6 && selectedItems.all { !it.isVideo }) {
+                                    SelectionActionButton(
+                                        icon = Icons.Filled.DashboardCustomize,
+                                        label = "Collage",
+                                        enabled = hasSelection,
+                                        onClick = { collageTargets = selectedItems },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                SelectionActionButton(
+                                    icon = Icons.Filled.Delete,
+                                    label = "Trash",
+                                    tint = Color(0xFFFF5252),
+                                    enabled = hasSelection,
+                                    onClick = { 
+                                        if (System.currentTimeMillis() < deleteSnoozeUntil) {
+                                            performTrash(selectedItems)
+                                        } else {
+                                            deleteConfirmTargets = selectedItems
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
-                    }
-                } else {
-                    NavigationBar {
-                        listOf(
-                            "Photos" to Icons.Filled.PhotoLibrary,
-                            "Albums" to Icons.Filled.PhotoAlbum,
-                            "Memories" to Icons.Filled.AutoAwesome,
-                            "Search" to Icons.Filled.Search
-                        ).forEachIndexed { idx, (label, icon) ->
-                            NavigationBarItem(
-                                selected = activeTab == idx,
-                                onClick = {
-                                    activeTab = idx
-                                    if (idx != 1) selectedAlbum = null
-                                    clearSelection()
-                                },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label) }
-                            )
+                    } else {
+                        NavigationBar {
+                            listOf(
+                                "Photos" to Icons.Filled.PhotoLibrary,
+                                "Albums" to Icons.Filled.PhotoAlbum,
+                                "Memories" to Icons.Filled.AutoAwesome,
+                                "Search" to Icons.Filled.Search
+                            ).forEachIndexed { idx, (label, icon) ->
+                                NavigationBarItem(
+                                    selected = activeTab == idx,
+                                    onClick = {
+                                        activeTab = idx
+                                        if (idx != 1) selectedAlbum = null
+                                        clearSelection()
+                                    },
+                                    icon = { Icon(icon, contentDescription = label) },
+                                    label = { Text(label) }
+                                )
+                            }
                         }
                     }
                 }
@@ -1382,7 +1430,7 @@ fun YourGalleryApp() {
                                         dao.insertOrUpdate(state.copy(albums = updated.joinToString(",")))
                                     }
                                 }
-                                selectedMediaIds = emptySet()
+                                clearSelection()
                                 showAddToAlbumDialog = false
                             }
                         }
@@ -1418,7 +1466,7 @@ fun YourGalleryApp() {
                                     dao.insertOrUpdate(state.copy(isHidden = true))
                                 }
                             }
-                            selectedMediaIds = emptySet()
+                            clearSelection()
                             showVaultConfirmDialog = false
                         }
                     ) { Text("Move to Vault") }
@@ -1757,16 +1805,19 @@ fun SelectionActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     tint: Color = MaterialTheme.colorScheme.onSurface,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val alpha = if (enabled) 1f else 0.38f
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 4.dp)
+            .alpha(alpha)
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
         Spacer(Modifier.height(2.dp))
