@@ -109,7 +109,7 @@ your-gallery/
 ## 🚀 Getting Started
 
 ### 📦 Download Pre-Built Release APK
-1. Download **`your-gallery-v1.1.0.apk`** from the [GitHub Releases](https://github.com/NiL4gh/your-gallery/releases/tag/v1.1.0) page or directly from the `release/` directory.
+1. Download **`your-gallery-v1.2.0.apk`** from the [GitHub Releases](https://github.com/NiL4gh/your-gallery/releases/tag/v1.2.0) page or directly from the `release/` directory.
 2. Transfer the APK to your Android device and install (allow *Install from Unknown Sources* if prompted).
 3. Grant storage permissions on first launch.
 
