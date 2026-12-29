@@ -11,13 +11,19 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.view.LayoutInflater
 import android.widget.Toast
+import com.yourgallery.app.R
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
@@ -25,9 +31,13 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
@@ -36,7 +46,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,24 +104,31 @@ fun InteractiveViewerPager(
     val currentItem = mediaList.getOrNull(pagerState.currentPage)
     var showChrome by remember { mutableStateOf(true) }
     var isImageZoomedIn by remember { mutableStateOf(false) }
+    var dismissProgress by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(pagerState.currentPage) {
         isImageZoomedIn = false
+        dismissProgress = 0f
     }
 
     BackHandler { 
         onClose()
     }
 
+    val backdropAlpha = (1f - dismissProgress * 0.75f).coerceIn(0.2f, 1f)
+    val effectiveChromeVisible = showChrome && dismissProgress < 0.05f
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Color.Black.copy(alpha = backdropAlpha))
     ) {
-        // Native HorizontalPager for fluid 120Hz swiping
+        // Native HorizontalPager for fluid 120Hz swiping with gap & adjacent preload
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = !isImageZoomedIn,
+            pageSpacing = 16.dp,
+            beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = mediaList[page]
@@ -118,7 +138,8 @@ fun InteractiveViewerPager(
                     VideoPlayerItem(
                         uri = item.uri,
                         isActivePage = isActivePage,
-                        showChrome = showChrome,
+                        showChrome = effectiveChromeVisible,
+                        hasFilmstrip = mediaList.size > 1,
                         onSingleTap = { showChrome = !showChrome }
                     )
                 } else {
@@ -127,6 +148,7 @@ fun InteractiveViewerPager(
                         imageLoader = imageLoader,
                         onSingleTap = { showChrome = !showChrome },
                         onZoomChanged = { isZoomed -> isImageZoomedIn = isZoomed },
+                        onDismissProgress = { progress -> dismissProgress = progress },
                         onDismissRequest = onClose,
                         onSwipeUpDetails = { currentItem?.let { onInfo(it) } }
                     )
@@ -134,19 +156,27 @@ fun InteractiveViewerPager(
             }
         }
 
-        // Minimal iOS Top Header
+        // Minimal iOS/Samsung Top Header with Gradient Scrim & Position Indicator
         AnimatedVisibility(
-            visible = showChrome,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            visible = effectiveChromeVisible,
+            enter = slideInVertically(initialOffsetY = { -it / 2 }, animationSpec = tween(200)) + fadeIn(tween(200)),
+            exit = slideOutVertically(targetOffsetY = { -it / 2 }, animationSpec = tween(160)) + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.6f))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.75f),
+                                Color.Black.copy(alpha = 0.4f),
+                                Color.Transparent
+                            )
+                        )
+                    )
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -164,13 +194,17 @@ fun InteractiveViewerPager(
                         Text(
                             text = dateStr,
                             color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(Modifier.height(1.dp))
                         Text(
-                            text = timeStr,
-                            color = Color.LightGray,
-                            fontSize = 11.sp
+                            text = "$timeStr  •  ${pagerState.currentPage + 1} / ${mediaList.size}",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
                         )
                     }
                 }
@@ -190,18 +224,44 @@ fun InteractiveViewerPager(
             }
         }
 
-        // Minimal iOS Floating Bottom Bar
+        // Bottom Bar with Interactive Thumbnail Filmstrip Scrubber + Actions
         AnimatedVisibility(
-            visible = showChrome,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            visible = effectiveChromeVisible,
+            enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = tween(200)) + fadeIn(tween(200)),
+            exit = slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(160)) + fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.75f)).navigationBarsPadding()) {
+            val stripCoroutineScope = rememberCoroutineScope()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.55f),
+                                Color.Black.copy(alpha = 0.85f)
+                            )
+                        )
+                    )
+                    .navigationBarsPadding()
+            ) {
+                if (mediaList.size > 1) {
+                    ViewerThumbnailStrip(
+                        mediaList = mediaList,
+                        currentPage = pagerState.currentPage,
+                        imageLoader = imageLoader,
+                        onSelectPage = { targetPage ->
+                            stripCoroutineScope.launch {
+                                pagerState.animateScrollToPage(targetPage)
+                            }
+                        }
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 12.dp, horizontal = 16.dp),
+                        .padding(vertical = 10.dp, horizontal = 16.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     currentItem?.let { item ->
@@ -261,6 +321,113 @@ fun InteractiveViewerPager(
 }
 
 @Composable
+fun ViewerThumbnailStrip(
+    mediaList: List<DeviceMedia>,
+    currentPage: Int,
+    imageLoader: ImageLoader,
+    onSelectPage: (Int) -> Unit
+) {
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = currentPage.coerceAtLeast(0))
+    var hasInitialized by remember { mutableStateOf(false) }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 4.dp)
+            .height(56.dp)
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        0.0f to Color.Transparent,
+                        0.08f to Color.Black,
+                        0.92f to Color.Black,
+                        1.0f to Color.Transparent
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    ) {
+        val sidePadding = (maxWidth - 44.dp) / 2f
+
+        LaunchedEffect(currentPage) {
+            if (currentPage in mediaList.indices) {
+                if (!hasInitialized) {
+                    listState.scrollToItem(index = currentPage, scrollOffset = 0)
+                    hasInitialized = true
+                } else {
+                    listState.animateScrollToItem(index = currentPage, scrollOffset = 0)
+                }
+            }
+        }
+
+        LazyRow(
+            state = listState,
+            contentPadding = PaddingValues(horizontal = sidePadding),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(
+                count = mediaList.size,
+                key = { idx -> mediaList[idx].id },
+                contentType = { "thumb" }
+            ) { idx ->
+                val thumbItem = mediaList[idx]
+                val isActive = idx == currentPage
+                val cornerRadius = if (isActive) 8.dp else 5.dp
+
+                Box(
+                    modifier = Modifier
+                        .width(if (isActive) 44.dp else 32.dp)
+                        .height(if (isActive) 52.dp else 42.dp)
+                        .graphicsLayer { alpha = if (isActive) 1f else 0.58f }
+                        .clip(RoundedCornerShape(cornerRadius))
+                        .then(
+                            if (isActive) {
+                                Modifier.border(2.dp, Color.White, RoundedCornerShape(cornerRadius))
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable { onSelectPage(idx) }
+                ) {
+                    AsyncImage(
+                        model = coil.request.ImageRequest.Builder(LocalContext.current)
+                            .data(thumbItem.uri)
+                            .size(120, 120)
+                            .precision(coil.size.Precision.INEXACT)
+                            .crossfade(false)
+                            .build(),
+                        imageLoader = imageLoader,
+                        contentDescription = thumbItem.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (thumbItem.isVideo) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(16.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ViewerActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
@@ -286,6 +453,7 @@ fun ZoomableImageItem(
     imageLoader: ImageLoader, 
     onSingleTap: () -> Unit = {},
     onZoomChanged: (Boolean) -> Unit = {},
+    onDismissProgress: (Float) -> Unit = {},
     onDismissRequest: () -> Unit = {},
     onSwipeUpDetails: () -> Unit = {}
 ) {
@@ -433,7 +601,12 @@ fun ZoomableImageItem(
         contentAlignment = Alignment.Center
     ) {
         val dismissY = dismissYAnim.value
-        val dismissAlpha = if (dismissY > 0f) (1f - (dismissY / 600f)).coerceIn(0.4f, 1f) else 1f
+        val dismissProgress = if (dismissY > 0f) (dismissY / 450f).coerceIn(0f, 1f) else 0f
+        LaunchedEffect(dismissProgress) {
+            onDismissProgress(dismissProgress)
+        }
+        val dismissScale = if (dismissY > 0f) (1f - (dismissY / 1800f)).coerceIn(0.84f, 1f) else 1f
+        val dismissAlpha = if (dismissY > 0f) (1f - (dismissY / 700f)).coerceIn(0.5f, 1f) else 1f
 
         AsyncImage(
             model = item.uri,
@@ -443,8 +616,8 @@ fun ZoomableImageItem(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer(
-                    scaleX = scaleAnim.value,
-                    scaleY = scaleAnim.value,
+                    scaleX = scaleAnim.value * dismissScale,
+                    scaleY = scaleAnim.value * dismissScale,
                     translationX = offsetXAnim.value,
                     translationY = offsetYAnim.value + dismissY,
                     alpha = dismissAlpha
@@ -455,34 +628,62 @@ fun ZoomableImageItem(
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boolean, onSingleTap: () -> Unit = {}) {
+fun VideoPlayerItem(
+    uri: android.net.Uri,
+    isActivePage: Boolean,
+    showChrome: Boolean,
+    hasFilmstrip: Boolean = false,
+    onSingleTap: () -> Unit = {}
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    if (!isActivePage) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = uri,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.55f),
+                modifier = Modifier.size(56.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    var playbackError by remember(uri) { mutableStateOf<String?>(null) }
     val exoPlayer = remember(uri) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(uri))
+            playWhenReady = true
             prepare()
         }
     }
 
-    var isPlaying by remember { mutableStateOf(true) }
-    var currentPosition by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
-    var isUserScrubbing by remember { mutableStateOf(false) }
-    var isMuted by remember { mutableStateOf(false) }
+    var isPlaying by remember(uri) { mutableStateOf(true) }
+    var currentPosition by remember(uri) { mutableLongStateOf(0L) }
+    var duration by remember(uri) { mutableLongStateOf(0L) }
+    var isUserScrubbing by remember(uri) { mutableStateOf(false) }
+    var isMuted by remember(uri) { mutableStateOf(false) }
 
-    LaunchedEffect(isActivePage) {
-        if (isActivePage) {
-            exoPlayer.playWhenReady = true
-        } else {
-            exoPlayer.playWhenReady = false
-            exoPlayer.pause()
-        }
-    }
-
-    LaunchedEffect(exoPlayer, isActivePage) {
-        while (isActivePage) {
+    LaunchedEffect(exoPlayer) {
+        while (true) {
             isPlaying = exoPlayer.isPlaying
             if (!isUserScrubbing) {
                 currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -493,6 +694,23 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
     }
 
     DisposableEffect(exoPlayer, lifecycleOwner) {
+        val playerListener = object : androidx.media3.common.Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == androidx.media3.common.Player.STATE_READY) {
+                    duration = exoPlayer.duration.coerceAtLeast(0L)
+                }
+                isPlaying = exoPlayer.isPlaying
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                playbackError = error.localizedMessage ?: "Unable to play video"
+            }
+        }
+        exoPlayer.addListener(playerListener)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
                 exoPlayer.pause()
@@ -500,6 +718,7 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            exoPlayer.removeListener(playerListener)
             lifecycleOwner.lifecycle.removeObserver(observer)
             exoPlayer.release()
         }
@@ -607,13 +826,32 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
     ) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.video_player_view, null, false) as PlayerView).apply {
                     player = exoPlayer
-                    useController = false
+                }
+            },
+            update = { view ->
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
                 }
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        if (playbackError != null) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Black.copy(alpha = 0.8f),
+                modifier = Modifier.align(Alignment.Center).padding(24.dp)
+            ) {
+                Text(
+                    text = playbackError ?: "Unable to play video",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
 
         // Sleek Minimal iOS Video Scrubber Bar
         AnimatedVisibility(
@@ -622,7 +860,8 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
             exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 76.dp, start = 16.dp, end = 16.dp)
+                .navigationBarsPadding()
+                .padding(bottom = if (hasFilmstrip) 144.dp else 76.dp, start = 16.dp, end = 16.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(28.dp),
@@ -640,6 +879,9 @@ fun VideoPlayerItem(uri: android.net.Uri, isActivePage: Boolean, showChrome: Boo
                                 exoPlayer.pause()
                                 isPlaying = false
                             } else {
+                                if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                                    exoPlayer.seekTo(0)
+                                }
                                 exoPlayer.play()
                                 isPlaying = true
                             }

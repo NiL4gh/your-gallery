@@ -57,10 +57,12 @@ A gallery built on three non-negotiable engineering principles:
   - Tapping any card drills smoothly into that date's grid.
 - **Ken Burns Slideshow**: Hands-free auto-advance playback (3.5s per image) with subtle animated zoom (`1.0x -> 1.08x`) and gentle panning.
 
-### ⚡ 120Hz Gesture-First Grid & Fast Scroller
-- **Adaptive Column Scaling**: Physical pinch-to-zoom scaling layer toggling grid density from **1 to 8 columns**.
+### ⚡ 120Hz Gesture-First Grid, Viewer & Fast Scroller
+- **Interactive Filmstrip Scrubber & Position Indicator**: Fullscreen viewer displays an active `index / total` counter in the header and a centered, bidirectional thumbnail filmstrip scrubber at the bottom so you can always see previous/next items and jump directly across your library.
+- **Fluid Swipe & Dismiss Physics**: `HorizontalPager` with `16dp` page spacing, adjacent-page preloading (`beyondViewportPageCount = 1`), vertical gradient scrims, and swipe-down backdrop fade with spring-back.
+- **Adaptive Column Scaling & $O(1)$ Scroll**: Physical pinch-to-zoom scaling layer toggling grid density from **1 to 8 columns**, backed by $O(1)$ index/ID lookup maps, `contentType` recycling, and spring animations on selection and timeline transitions (`Years` / `Months` / `Days` / `All`).
 - **Dual-State Fullscreen Pager**: Single-finger horizontal swipes navigate between photos natively (`HorizontalPager`), while two-finger pinch-to-zoom (`1.0x` to `5.0x`) smoothly locks page navigation to allow fluid panning.
-- **Sub-Pixel Date Fast-Scroller**: Floating date capsule badge (`[ Nov 2024 ]`) tracking precise item offsets without jitter or duplicate scrollbars.
+- **Sub-Pixel Date Fast-Scroller**: Floating date capsule badge (`[ Nov 20, 2024 ]`) tracking precise item offsets without jitter or duplicate scrollbars.
 
 ### 🛡️ Non-Destructive Storage & Privacy Vault
 - **Offline Room Database**: Operations (Favorites, Trash, Custom Albums, Tags, Edits) update an isolated local Room DB (`MediaState`) without altering original file binaries.

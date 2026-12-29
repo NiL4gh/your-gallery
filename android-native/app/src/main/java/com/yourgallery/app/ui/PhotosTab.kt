@@ -1,5 +1,18 @@
 package com.yourgallery.app.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -69,6 +82,14 @@ fun MediaGrid(
     var timelineZoom by remember { mutableStateOf("All") } // Years, Months, Days, All
     val isSelectionMode = selectedMediaIds.isNotEmpty()
 
+    // O(1) lookup maps so scrolling & drag-selection never do O(N) linear scans
+    val indexById = remember(mediaList) {
+        mediaList.withIndex().associate { it.value.id to it.index }
+    }
+    val mediaById = remember(mediaList) {
+        mediaList.associateBy { it.id }
+    }
+
     // Grouping logic based on timelineZoom
     val groupedMedia = remember(mediaList, timelineZoom) {
         mediaList.groupBy { item ->
@@ -108,19 +129,34 @@ fun MediaGrid(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("No photos or videos found", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        } else if (timelineZoom == "Years") {
-            YearsTimelineView(
-                groupedMedia = groupedMedia,
-                imageLoader = imageLoader,
-                onYearClick = { timelineZoom = "Months" }
-            )
-        } else if (timelineZoom == "Months") {
-            MonthsTimelineView(
-                groupedMedia = groupedMedia,
-                imageLoader = imageLoader,
-                onMonthClick = { timelineZoom = "All" }
-            )
         } else {
+            val viewMode = when (timelineZoom) {
+                "Years" -> "Years"
+                "Months" -> "Months"
+                else -> "Grid"
+            }
+            AnimatedContent(
+                targetState = viewMode,
+                transitionSpec = {
+                    (fadeIn(tween(200)) + scaleIn(initialScale = 0.96f, animationSpec = tween(200))) togetherWith
+                    (fadeOut(tween(150)) + scaleOut(targetScale = 0.98f, animationSpec = tween(150)))
+                },
+                label = "TimelineZoomTransition",
+                modifier = Modifier.fillMaxSize()
+            ) { activeMode ->
+                if (activeMode == "Years") {
+                    YearsTimelineView(
+                        groupedMedia = groupedMedia,
+                        imageLoader = imageLoader,
+                        onYearClick = { timelineZoom = "Months" }
+                    )
+                } else if (activeMode == "Months") {
+                    MonthsTimelineView(
+                        groupedMedia = groupedMedia,
+                        imageLoader = imageLoader,
+                        onMonthClick = { timelineZoom = "All" }
+                    )
+                } else {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -173,7 +209,7 @@ fun MediaGrid(
                                 detectDragGestures(
                                     onDragStart = { offset ->
                                         isDragSelecting = true
-                                        val hit = findItemAtOffset(offset, gridState, currentMediaList)
+                                        val hit = findItemAtOffset(offset, gridState, mediaById)
                                         hit?.let {
                                             if (!currentSelectedIds.contains(it.id)) {
                                                 onDragSelect(it)
@@ -183,7 +219,7 @@ fun MediaGrid(
                                     },
                                     onDrag = { change, _ ->
                                         change.consume()
-                                        val hit = findItemAtOffset(change.position, gridState, currentMediaList)
+                                        val hit = findItemAtOffset(change.position, gridState, mediaById)
                                         hit?.let {
                                             if (!currentSelectedIds.contains(it.id)) {
                                                 onDragSelect(it)
@@ -219,12 +255,15 @@ fun MediaGrid(
                         modifier = gridModifier
                     ) {
                         groupedMedia.forEach { (date, itemsForDate) ->
-                            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            item(
+                                span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+                                contentType = "header"
+                            ) {
                                 val isAllGroupSelected = itemsForDate.all { selectedMediaIds.contains(it.id) }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.95f))
+                                        .background(MaterialTheme.colorScheme.background)
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
@@ -235,30 +274,37 @@ fun MediaGrid(
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
-                                    Text(
-                                        text = if (isAllGroupSelected) "Deselect All" else "Select All",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .clickable {
-                                                if (isAllGroupSelected) {
-                                                    onDeselectGroup(itemsForDate)
-                                                } else {
-                                                    onSelectGroup(itemsForDate)
+                                    if (isSelectionMode) {
+                                        Text(
+                                            text = if (isAllGroupSelected) "Deselect All" else "Select All",
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    if (isAllGroupSelected) {
+                                                        onDeselectGroup(itemsForDate)
+                                                    } else {
+                                                        onSelectGroup(itemsForDate)
+                                                    }
                                                 }
-                                            }
-                                            .padding(vertical = 4.dp, horizontal = 8.dp)
-                                    )
+                                                .padding(vertical = 4.dp, horizontal = 8.dp)
+                                        )
+                                    }
                                 }
                             }
-                            itemsIndexed(itemsForDate, key = { _, item -> item.id }) { _, item ->
-                                val globalIndex = mediaList.indexOf(item)
+                            itemsIndexed(
+                                items = itemsForDate,
+                                key = { _, item -> item.id },
+                                contentType = { _, item -> if (item.isVideo) "video" else "image" }
+                            ) { _, item ->
+                                val globalIndex = indexById[item.id] ?: 0
                                 val isSelected = selectedMediaIds.contains(item.id)
                                 Box(
                                     modifier = Modifier
                                         .aspectRatio(1f)
-                                        .clip(RoundedCornerShape(if (isSelected) 14.dp else 2.dp))
+                                        .clip(RoundedCornerShape(if (isSelected) 12.dp else 2.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
                                         .combinedClickable(
                                             onLongClick = { onItemLongClick(item) },
                                             onClick = {
@@ -273,7 +319,7 @@ fun MediaGrid(
                                     AsyncImage(
                                         model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
                                             .data(item.uri)
-                                            .size(300, 300)
+                                            .size(256, 256)
                                             .precision(coil.size.Precision.INEXACT)
                                             .crossfade(false)
                                             .build(),
@@ -282,30 +328,34 @@ fun MediaGrid(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .graphicsLayer(
-                                                scaleX = if (isSelected) 0.88f else 1f,
-                                                scaleY = if (isSelected) 0.88f else 1f
+                                            .then(
+                                                if (isSelected) {
+                                                    Modifier.graphicsLayer(scaleX = 0.86f, scaleY = 0.86f)
+                                                } else {
+                                                    Modifier
+                                                }
                                             )
                                     )
                                     if (isSelectionMode) {
-                                        if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(22.dp)
+                                                .background(Color.Black.copy(alpha = 0.25f), CircleShape)
+                                                .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                                        )
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = isSelected,
+                                            enter = scaleIn(spring(stiffness = Spring.StiffnessMedium)) + fadeIn(tween(120)),
+                                            exit = scaleOut(tween(100)) + fadeOut(tween(100)),
+                                            modifier = Modifier.align(Alignment.TopEnd).padding(5.dp)
+                                        ) {
                                             Icon(
                                                 Icons.Filled.CheckCircle,
                                                 contentDescription = "Selected",
                                                 tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(6.dp)
-                                                    .size(24.dp)
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(6.dp)
-                                                    .size(22.dp)
-                                                    .background(Color.Black.copy(alpha = 0.25f), CircleShape)
-                                                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                                                modifier = Modifier.size(24.dp)
                                             )
                                         }
                                     }
@@ -361,7 +411,7 @@ fun MediaGrid(
                         val visibleItems = gridState.layoutInfo.visibleItemsInfo
                         val firstMediaKey = visibleItems.firstOrNull { it.key is Long }?.key as? Long
                         val media = if (firstMediaKey != null) {
-                            mediaList.find { it.id == firstMediaKey }
+                            mediaById[firstMediaKey]
                         } else {
                             val estimatedIndex = (progress * (mediaList.size - 1)).toInt().coerceIn(0, (mediaList.size - 1).coerceAtLeast(0))
                             mediaList.getOrNull(estimatedIndex)
@@ -438,18 +488,23 @@ fun MediaGrid(
                             }
                     ) {
                         // Visual Thumb
+                        val thumbWidth by animateDpAsState(
+                            targetValue = if (isDraggingScrollbar) 7.dp else 4.dp,
+                            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                            label = "thumbWidth"
+                        )
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(end = 4.dp)
                                 .offset(y = with(density) { thumbYPx.toDp() })
-                                .width(if (isDraggingScrollbar) 6.dp else 4.dp)
+                                .width(thumbWidth)
                                 .height(thumbHeightDp)
                                 .graphicsLayer { this.alpha = thumbAlpha }
                                 .clip(RoundedCornerShape(50))
                                 .background(
                                     if (isDraggingScrollbar) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                                 )
                         )
                     }
@@ -457,7 +512,7 @@ fun MediaGrid(
                     // Floating Date Capsule (beside thumb)
                     if (bubbleAlpha > 0f) {
                         displayMedia?.let { media ->
-                            val dateText = SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date(media.dateTakenMs))
+                            val dateText = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(media.dateTakenMs))
                             val bubbleOffsetMargin = with(density) { 8.dp.toPx() }
                             val bubbleHeightEstimate = with(density) { 36.dp.toPx() }
                             val bubbleYPx = (thumbYPx + (thumbHeightPx - bubbleHeightEstimate) / 2f)
@@ -490,6 +545,8 @@ fun MediaGrid(
                 }
             }
         }
+            }
+        }
     }
 }
 }
@@ -503,8 +560,8 @@ fun PhotosToolbar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -517,10 +574,20 @@ fun PhotosToolbar(
         ) {
             listOf("Years", "Months", "Days", "All").forEach { label ->
                 val isSelected = timelineZoom == label
+                val pillBg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "pillBg"
+                )
+                val pillText by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(180),
+                    label = "pillText"
+                )
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .background(pillBg)
                         .clickable { onTimelineZoomChange(label) }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center
@@ -529,7 +596,7 @@ fun PhotosToolbar(
                         text = label,
                         fontSize = 12.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = pillText
                     )
                 }
             }
@@ -554,7 +621,7 @@ fun formatDuration(durationMs: Long): String {
 fun findItemAtOffset(
     offset: Offset,
     gridState: LazyGridState,
-    mediaList: List<DeviceMedia>
+    mediaById: Map<Long, DeviceMedia>
 ): DeviceMedia? {
     val items = gridState.layoutInfo.visibleItemsInfo
     val hit = items.firstOrNull { info ->
@@ -565,9 +632,7 @@ fun findItemAtOffset(
     } ?: return null
 
     val key = hit.key
-    return if (key is Long) {
-        mediaList.find { it.id == key }
-    } else null
+    return if (key is Long) mediaById[key] else null
 }
 
 @Composable

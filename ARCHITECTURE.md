@@ -87,16 +87,8 @@ The Collage Studio dynamically lays out 2 to 6 photos across 3 aspect ratios (`1
 In complex Jetpack Compose multi-screen architectures with root `Scaffold` (containing `topBar` and `bottomBar`), presenting immersive full-screen overlays (`InteractiveViewerPager`, `EditorScreen`, `CompareScreen`, `CollageScreen`) causes visual collisions: the root TopAppBar ("Your Gallery") and BottomBar ("NavigationBar") render on top of or underneath the overlay's custom chrome, and Scaffold insets introduce unwanted letterboxing.
 
 ### Solution
-- Introduced a unified state gate:
-  ```kotlin
-  val isOverlayActive = viewerState != null || editorTarget != null || compareTargets != null || collageTargets != null
-  ```
-- Both `Scaffold.topBar` and `Scaffold.bottomBar` conditionally emit content only when `!isOverlayActive`.
-- Content padding is dynamically normalized:
-  ```kotlin
-  Box(Modifier.fillMaxSize().padding(if (isOverlayActive) PaddingValues(0.dp) else padding))
-  ```
-- All modal overlays are wrapped inside `AnimatedVisibility` directly within an outer root `Box`, allowing true edge-to-edge rendering with native `statusBarsPadding()` and `navigationBarsPadding()` isolation.
+- All modal overlays (`InteractiveViewerPager`, `EditorScreen`, `CompareScreen`, `CollageScreen`) are wrapped inside `AnimatedVisibility` directly within an outer root `Box` layered *over* `Scaffold`, keeping `Scaffold.topBar`, `Scaffold.bottomBar`, and content `padding` completely static underneath.
+- This prevents `MediaGrid` and `Scaffold` from re-layouting on overlay open/close and allows swipe-to-dismiss backdrop fade to reveal the live gallery grid behind the viewer.
 
 ---
 
@@ -146,4 +138,16 @@ A comprehensive security review of the app architecture yields the following ass
 | **SQL Injection** | Room SQLite DAO with parameterized queries | **Zero Risk**: Zero raw SQL string execution. |
 | **Locked Vault PIN** | SHA-256 hashed and stored in private SharedPreferences | **Low/Moderate**: Safe against shoulder surfing and standard user access. Note: A 4-digit PIN hash on an unencrypted device can theoretically be brute-forced if device storage is forensically extracted via ADB. |
 | **Private Vault Storage** | Virtualized filtering via Room DB `isHidden` flag | **Notice**: Files remain at original URI and are filtered within Your Gallery. For complete isolation from other gallery apps on the device, binary relocation to `context.filesDir` is recommended for high-security environments. |
+
+---
+
+## 12. 120Hz Grid Optimization & Viewer Filmstrip Sync
+
+### Grid Scroll Performance (`PhotosTab.kt`)
+- **O(1) Lookup Maps**: Precomputed `indexById` and `mediaById` maps via `remember(mediaList)` eliminate $O(N)$ linear scans (`indexOf` / `find`) inside `LazyVerticalGrid` items, `findItemAtOffset` drag-selection, and fast-scroller date resolution.
+- **Composition Recycling & Motion**: `LazyVerticalGrid` assigns explicit `contentType` (`"header"`, `"image"`, `"video"`), `Modifier.animateItem()`, spring-animated tile selection scale (`0.86f`) and corner radius (`12dp`), and `AnimatedContent` transitions across `Years` / `Months` / `Grid` timeline views.
+
+### Viewer Filmstrip Scrubber & Dismiss Physics (`ViewerScreen.kt`)
+- **Bidirectional Filmstrip (`ViewerThumbnailStrip`)**: A `LazyRow` synced with `HorizontalPager` centers the active thumbnail (`scrollToItem`/`animateScrollToItem` with `scrollOffset = 0` inside centered `contentPadding` and a horizontal `BlendMode.DstIn` edge fade), highlights it with a `2dp` border, and allows instant tap-to-jump navigation alongside a `currentPage + 1 / size` header counter. `VideoPlayerItem` offsets its scrubber pill above the filmstrip (`hasFilmstrip` clearance) to prevent overlap.
+- **Adjacent Preloading & Backdrop Fade**: `HorizontalPager` uses `pageSpacing = 16.dp` and `beyondViewportPageCount = 1`, while `ZoomableImageItem` streams `dismissProgress` to fade the black backdrop and scale the image (`1.0x -> 0.84x`) during vertical swipe-to-dismiss.
 

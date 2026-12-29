@@ -2,6 +2,7 @@ package com.yourgallery.app.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -80,29 +81,33 @@ fun AlbumGrid(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateItem()
+                        .clip(RoundedCornerShape(16.dp))
                         .combinedClickable(
                             onClick = { onAlbumClick(album) },
                             onLongClick = { onAlbumLongClick(album) }
                         )
                 ) {
+                    val coverModifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.05f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(
+                            width = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(16.dp)
+                        )
                     if (album.coverMedia != null) {
                         AsyncImage(
                             model = album.coverMedia.uri,
                             imageLoader = imageLoader,
                             contentDescription = album.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1.2f)
-                                .clip(RoundedCornerShape(12.dp))
+                            modifier = coverModifier
                         )
                     } else {
                         Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1.2f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = coverModifier.background(MaterialTheme.colorScheme.surfaceVariant),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -113,29 +118,53 @@ fun AlbumGrid(
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(album.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${album.mediaCount} items", fontSize = 12.sp, color = Color.Gray)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        album.name,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    )
+                    Text(
+                        "${album.mediaCount} items",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    )
                 }
             }
         }
 
-        // Utilities Section
+        // Utilities Section (iOS / Samsung grouped card style)
         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
-                Text("Utilities", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp, start = 4.dp))
-
-                UtilityRow(Icons.Filled.Favorite, "Favorites", count = utilityCounts["favorites"], onClick = { onUtilityClick("favorites") })
-                HorizontalDivider(Modifier.padding(start = 48.dp))
-                UtilityRow(Icons.Filled.VideoLibrary, "Videos", count = utilityCounts["videos"], onClick = { onUtilityClick("videos") })
-                HorizontalDivider(Modifier.padding(start = 48.dp))
-                UtilityRow(Icons.Filled.Edit, "Edited", count = utilityCounts["edited"], onClick = { onUtilityClick("edited") })
-                HorizontalDivider(Modifier.padding(start = 48.dp))
-                UtilityRow(Icons.Filled.Lock, "Locked Vault", count = utilityCounts["vault"], onClick = { onUtilityClick("vault") })
-                HorizontalDivider(Modifier.padding(start = 48.dp))
-                UtilityRow(Icons.Filled.Delete, "Recently Deleted", count = utilityCounts["trash"], onClick = { onUtilityClick("trash") })
-                HorizontalDivider(Modifier.padding(start = 48.dp))
-                UtilityRow(Icons.Filled.AutoAwesome, "Themes & Smart Tools", onClick = { onUtilityClick("themes") })
+            Column(Modifier.fillMaxWidth().padding(top = 20.dp)) {
+                Text(
+                    "Utilities",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                ) {
+                    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    UtilityRow(Icons.Filled.Favorite, "Favorites", count = utilityCounts["favorites"], onClick = { onUtilityClick("favorites") })
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor, thickness = 0.5.dp)
+                    UtilityRow(Icons.Filled.VideoLibrary, "Videos", count = utilityCounts["videos"], onClick = { onUtilityClick("videos") })
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor, thickness = 0.5.dp)
+                    UtilityRow(Icons.Filled.Edit, "Edited", count = utilityCounts["edited"], onClick = { onUtilityClick("edited") })
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor, thickness = 0.5.dp)
+                    UtilityRow(Icons.Filled.Lock, "Locked Vault", count = utilityCounts["vault"], onClick = { onUtilityClick("vault") })
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor, thickness = 0.5.dp)
+                    UtilityRow(Icons.Filled.Delete, "Recently Deleted", count = utilityCounts["trash"], onClick = { onUtilityClick("trash") })
+                    HorizontalDivider(Modifier.padding(start = 52.dp), color = dividerColor, thickness = 0.5.dp)
+                    UtilityRow(Icons.Filled.AutoAwesome, "Themes & Smart Tools", onClick = { onUtilityClick("themes") })
+                }
             }
         }
     }

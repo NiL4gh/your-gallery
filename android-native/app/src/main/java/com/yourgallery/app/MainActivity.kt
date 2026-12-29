@@ -418,14 +418,11 @@ fun YourGalleryApp() {
     }
 
     GalleryTheme(darkMode = darkMode) {
-        val isOverlayActive = viewerState != null || editorTarget != null || compareTargets != null || collageTargets != null
-
         Box(Modifier.fillMaxSize()) {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
-                    if (!isOverlayActive) {
-                        if (isSelectionMode) {
+                    if (isSelectionMode) {
                     val currentPool = remember(activeTab, selectedAlbum, mediaList) {
                         if (activeTab == 1 && selectedAlbum != null) selectedAlbum!!.mediaList else mediaList
                     }
@@ -688,10 +685,8 @@ fun YourGalleryApp() {
                         }
                     )
                 }
-            }
         },
         bottomBar = {
-            if (!isOverlayActive) {
                     AnimatedContent(
                         targetState = isSelectionMode,
                         transitionSpec = {
@@ -857,31 +852,39 @@ fun YourGalleryApp() {
                             }
                         }
                     } else {
-                        NavigationBar {
-                            listOf(
-                                "Photos" to Icons.Filled.PhotoLibrary,
-                                "Albums" to Icons.Filled.PhotoAlbum,
-                                "Memories" to Icons.Filled.AutoAwesome,
-                                "Search" to Icons.Filled.Search
-                            ).forEachIndexed { idx, (label, icon) ->
-                                NavigationBarItem(
-                                    selected = activeTab == idx,
-                                    onClick = {
-                                        activeTab = idx
-                                        if (idx != 1) selectedAlbum = null
-                                        clearSelection()
-                                    },
-                                    icon = { Icon(icon, contentDescription = label) },
-                                    label = { Text(label) }
-                                )
+                        Column {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            )
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 0.dp
+                            ) {
+                                listOf(
+                                    "Photos" to Icons.Filled.PhotoLibrary,
+                                    "Albums" to Icons.Filled.PhotoAlbum,
+                                    "Memories" to Icons.Filled.AutoAwesome,
+                                    "Search" to Icons.Filled.Search
+                                ).forEachIndexed { idx, (label, icon) ->
+                                    NavigationBarItem(
+                                        selected = activeTab == idx,
+                                        onClick = {
+                                            activeTab = idx
+                                            if (idx != 1) selectedAlbum = null
+                                            clearSelection()
+                                        },
+                                        icon = { Icon(icon, contentDescription = label, modifier = Modifier.size(22.dp)) },
+                                        label = { Text(label, fontSize = 11.sp, fontWeight = if (activeTab == idx) FontWeight.SemiBold else FontWeight.Normal) }
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
         }
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(if (isOverlayActive) PaddingValues(0.dp) else padding)) {
+            Box(Modifier.fillMaxSize().padding(padding)) {
                 val displayedMedia = remember(mediaList, sortOrder, searchQuery) {
                     val nonTrashedAndVisible = mediaList.filter { it.trashedAt == 0L && !it.isHidden }
                     val filtered = if (searchQuery.isBlank()) nonTrashedAndVisible else nonTrashedAndVisible.filter { it.displayName.contains(searchQuery, ignoreCase = true) }
@@ -896,7 +899,7 @@ fun YourGalleryApp() {
                 AnimatedContent(
                     targetState = activeTab,
                     transitionSpec = {
-                        fadeIn() togetherWith fadeOut()
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(130))
                     },
                     label = "TabAnimation"
                 ) { currentTab ->
@@ -1134,8 +1137,8 @@ fun YourGalleryApp() {
         // Overlays wrapped in AnimatedVisibility
         AnimatedVisibility(
             visible = viewerState != null,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            enter = scaleIn(initialScale = 0.92f, animationSpec = tween(220)) + fadeIn(tween(200)),
+            exit = scaleOut(targetScale = 0.92f, animationSpec = tween(180)) + fadeOut(tween(180))
         ) {
             viewerState?.let { (list, initialIndex) ->
                 InteractiveViewerPager(
